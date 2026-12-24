@@ -1,18 +1,41 @@
 name: Buat APK
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: apk
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
+      - name: Siapkan tanda tangan tetap
+        run: |
+          if [ "${#KS_PASS}" -lt 20 ]; then
+            echo "::error::Secret KEYSTORE_PASSWORD belum ada atau kurang dari 20 karakter"
+            exit 1
+          fi
+          if [ ! -f release.p12 ]; then
+            keytool -genkeypair -storetype PKCS12 -keystore release.p12 -alias app \
+              -storepass:env KS_PASS -keyalg RSA -keysize 3072 -validity 10000 \
+              -dname "CN=Ringkas Video"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add release.p12
+            git commit -m "Tambah kunci tanda tangan"
+            git push
+          fi
       - name: Siapkan proyek
         run: |
           mkdir -p assets res/drawable src out/classes
@@ -102,9 +125,7 @@ jobs:
           "$BT/d8" --lib "$JAR" --min-api 26 --output out $(find out/classes -name '*.class')
           (cd out && zip -u base.apk classes.dex)
           "$BT/zipalign" -p -f 4 out/base.apk out/RingkasVideo.apk
-          keytool -genkeypair -keystore out/k.jks -alias app -storepass android \
-            -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Ringkas Video"
-          "$BT/apksigner" sign --ks out/k.jks --ks-pass pass:android out/RingkasVideo.apk
+          "$BT/apksigner" sign --ks release.p12 --ks-pass env:KS_PASS out/RingkasVideo.apk
           "$BT/apksigner" verify out/RingkasVideo.apk
       - name: Terbitkan APK
         env:
