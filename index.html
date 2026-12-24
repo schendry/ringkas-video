@@ -3,24 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Ringkas Video</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.5 system-ui;background:#f4f6f5;color:#17231f}
+body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.55 system-ui;background:#f4f6f5;color:#17231f}
 h1{font-size:22px}
 form{display:flex;gap:8px}
 input{width:100%;padding:12px;font-size:16px;border:1px solid #b9c5c0;border-radius:10px}
 button{padding:12px 16px;font-size:15px;border:0;border-radius:10px;background:#0b6b50;color:#fff}
 button:disabled{opacity:.5}
+button.cancel{background:#a33a2a}
 details,.card{background:#fff;border-radius:14px;padding:14px;margin:14px 0}
 details label{display:block;margin:10px 0}
+.meter{margin:12px 0}
+.row{display:flex;justify-content:space-between;gap:8px;font-size:14px}
+.bar{height:8px;border-radius:4px;background:#dfe6e3;margin-top:4px;overflow:hidden}
+.bar div{height:100%;background:#0b6b50}
+.bar .warn{background:#c77a12}
+.bar .full{background:#a33a2a}
+.note{font-size:13px;color:#5a6a64;margin:8px 0 0}
 .card img{width:100%;border-radius:10px}
-.card h2{font-size:17px;margin:8px 0 2px}
+.card h2{font-size:17px;line-height:1.35;margin:8px 0 2px}
 .channel{color:#5a6a64;margin:0 0 10px}
-.card a{margin-left:12px;color:#0b6b50}
-.summary{white-space:pre-wrap;margin-top:12px}
+.watch{margin-left:12px;color:#0b6b50}
+.summary{margin-top:14px;overflow-wrap:anywhere}
 .summary:empty{display:none}
+.summary h3{font-size:16px;margin:18px 0 8px}
+.box{background:#e8f2ee;border-radius:10px;padding:12px}
+.box h3{margin:0 0 4px}
+.box p{margin:0}
+.point{border-top:1px solid #dfe6e3;padding:12px 0}
+.point p{margin:4px 0 0}
+.time{display:inline-block;background:#0b6b50;color:#fff;text-decoration:none;font-size:14px;padding:4px 10px;border-radius:8px;margin-right:8px}
+.raw{white-space:pre-wrap}
 </style>
 </head>
 <body>
@@ -29,11 +44,16 @@ details label{display:block;margin:10px 0}
   <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" required>
   <button>Cari</button>
 </form>
+<details id="usage" open>
+  <summary>Pemakaian hari ini</summary>
+  <div id="meters"></div>
+</details>
 <details id="settings">
   <summary>Pengaturan</summary>
   <label>YouTube API key<input id="yt" type="password" autocomplete="off"></label>
   <label>Gemini API key<input id="gm" type="password" autocomplete="off"></label>
-  <label>Model<input id="model"></label>
+  <label>Model<input id="model" autocapitalize="off"></label>
+  <label>Batas ringkasan per hari (opsional)<input id="limit" type="number" min="1" inputmode="numeric"></label>
   <button id="save" type="button">Simpan</button>
 </details>
 <p id="status" role="status"></p>
@@ -45,15 +65,16 @@ const store = {
   get(k){ try { return localStorage.getItem("rv_" + k) || ""; } catch { return ""; } },
   set(k,v){ try { localStorage.setItem("rv_" + k, v); return true; } catch { return false; } }
 };
-$("yt").value = store.get("yt");
-$("gm").value = store.get("gm");
-$("model").value = store.get("model") || "gemini-3.8-flash";
+const FIELDS = ["yt","gm","model","limit"];
+FIELDS.forEach(k => { $(k).value = store.get(k); });
+if (!$("model").value) $("model").value = "gemini-3.5-flash-lite";
 if (!$("yt").value || !$("gm").value) $("settings").open = true;
 
 $("save").onclick = () => {
-  const ok = ["yt","gm","model"].map(k => store.set(k, $(k).value.trim())).every(Boolean);
-  $("status").textContent = ok ? "Tersimpan di ponsel ini." : "Browser menolak menyimpan.";
+  const ok = FIELDS.map(k => store.set(k, $(k).value.trim())).every(Boolean);
+  $("status").textContent = ok ? "Tersimpan di ponsel ini." : "Gagal menyimpan.";
   if (ok) $("settings").open = false;
+  drawUsage();
 };
 
 function el(tag, text, cls){
@@ -70,8 +91,78 @@ function decode(s){
 async function getJson(url, options){
   const r = await fetch(url, options);
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(d.error?.message || "Kesalahan " + r.status);
+  if (!r.ok) {
+    const err = new Error(d.error?.message || "Kesalahan " + r.status);
+    err.status = r.status;
+    throw err;
+  }
   return d;
+}
+
+/* Pemakaian: dihitung per hari menurut waktu Pasifik */
+function pacificDay(){
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles",
+    year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+}
+function hoursToReset(){
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "America/Los_Angeles",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date()).split(":");
+  return Math.max(1, Math.ceil(24 - Number(p[0]) - Number(p[1]) / 60));
+}
+function readUsage(){
+  let u = {};
+  try { u = JSON.parse(store.get("usage")) || {}; } catch {}
+  if (u.day !== pacificDay()) u = { day: pacificDay() };
+  return { day: u.day, search: u.search || 0, sum: u.sum || 0,
+    sec: u.sec || 0, tokens: u.tokens || 0 };
+}
+function addUsage(add){
+  const u = readUsage();
+  for (const k in add) u[k] += add[k];
+  store.set("usage", JSON.stringify(u));
+  drawUsage();
+}
+function meter(name, used, max, unit){
+  const m = el("div", "", "meter");
+  const row = el("div", "", "row");
+  const left = Math.max(0, max - used);
+  row.append(el("span", name), el("strong", max
+    ? "Sisa " + left + " dari " + max + unit
+    : used + unit));
+  m.append(row);
+  if (max) {
+    const pct = Math.min(100, used / max * 100);
+    const bar = el("div", "", "bar");
+    const fill = el("div", "", pct >= 100 ? "full" : pct >= 80 ? "warn" : "");
+    fill.style.width = pct + "%";
+    bar.append(fill);
+    m.append(bar);
+  }
+  return m;
+}
+function drawUsage(){
+  const u = readUsage();
+  $("meters").replaceChildren(
+    meter("Pencarian YouTube", u.search, 100, ""),
+    meter("Durasi video diringkas", Math.ceil(u.sec / 60), 480, " menit"),
+    meter("Ringkasan dibuat", u.sum, Number(store.get("limit")) || 0, ""),
+    meter("Token Gemini", u.tokens.toLocaleString("id-ID"), 0, ""),
+    el("p", "Perkiraan, hanya dari aplikasi ini. Direset sekitar "
+      + hoursToReset() + " jam lagi.", "note")
+  );
+}
+drawUsage();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) drawUsage(); });
+
+function isoSeconds(iso){
+  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || "");
+  if (!m) return 0;
+  return (+m[1]||0)*86400 + (+m[2]||0)*3600 + (+m[3]||0)*60 + (+m[4]||0);
+}
+function clock(s){
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60);
+  const ss = String(s % 60).padStart(2, "0");
+  return h ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss;
 }
 
 $("form").onsubmit = async e => {
@@ -81,14 +172,25 @@ $("form").onsubmit = async e => {
   $("results").replaceChildren();
   $("status").textContent = "Mencari...";
   try {
-    const params = new URLSearchParams({
-      part: "snippet", type: "video", maxResults: "10",
-      q: $("q").value.trim(), key: $("yt").value.trim()
-    });
+    const key = $("yt").value.trim();
+    const params = new URLSearchParams({ part: "snippet", type: "video",
+      maxResults: "10", q: $("q").value.trim(), key });
+    addUsage({ search: 1 });
     const d = await getJson("https://www.googleapis.com/youtube/v3/search?" + params);
-    const items = d.items || [];
+    const items = (d.items || []).filter(i => i.id?.videoId);
+    const durations = {};
+    if (items.length) {
+      try {
+        const p = new URLSearchParams({ part: "contentDetails",
+          id: items.map(i => i.id.videoId).join(","), key });
+        const v = await getJson("https://www.googleapis.com/youtube/v3/videos?" + p);
+        (v.items || []).forEach(i => {
+          durations[i.id] = isoSeconds(i.contentDetails?.duration);
+        });
+      } catch {}
+    }
     $("status").textContent = items.length ? "" : "Tidak ada hasil.";
-    items.forEach(addCard);
+    items.forEach(i => addCard(i, durations[i.id.videoId] || 0));
   } catch (err) {
     $("status").textContent = "Gagal mencari: " + err.message;
   } finally {
@@ -96,52 +198,123 @@ $("form").onsubmit = async e => {
   }
 };
 
-function addCard(item){
+function addCard(item, seconds){
   const s = item.snippet;
   const url = "https://www.youtube.com/watch?v=" + item.id.videoId;
   const card = el("article", "", "card");
   const img = el("img");
-  img.src = s.thumbnails.medium.url;
+  img.src = s.thumbnails?.medium?.url || "";
   img.alt = "";
   const btn = el("button", "Ringkas");
-  const link = el("a", "Tonton");
+  const link = el("a", "Tonton", "watch");
   link.href = url;
   link.target = "_blank";
-  link.rel = "noopener";
   const out = el("div", "", "summary");
-  btn.onclick = () => summarize(url, btn, out);
+  let running = null;
+  btn.onclick = async () => {
+    if (running) { running.abort(); return; }
+    running = new AbortController();
+    btn.textContent = "Batal";
+    btn.className = "cancel";
+    await summarize(url, seconds, out, running.signal);
+    running = null;
+    btn.textContent = "Ringkas ulang";
+    btn.className = "";
+  };
   card.append(img, el("h2", decode(s.title)),
-    el("p", decode(s.channelTitle), "channel"), btn, link, out);
+    el("p", decode(s.channelTitle) + (seconds ? " · " + clock(seconds) : ""), "channel"),
+    btn, link, out);
   $("results").append(card);
 }
 
-async function summarize(url, btn, out){
-  btn.disabled = true;
-  out.textContent = "Meringkas, video panjang bisa butuh waktu lebih lama...";
-  try {
-    const model = encodeURIComponent($("model").value.trim());
-    const d = await getJson(
-      "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": $("gm").value.trim()
-        },
-        body: JSON.stringify({ contents: [{ parts: [
-          { file_data: { file_uri: url } },
-          { text: "Ringkas video ini dalam bahasa Indonesia. Tulis inti video dalam 2 kalimat, lalu 5 poin penting dengan timestamp, lalu kesimpulan. Gunakan teks biasa tanpa Markdown. Jangan menambah informasi yang tidak ada di video." }
-        ] }] })
+const PROMPT = `Ringkas video ini dalam bahasa Indonesia yang sederhana dan mudah dibaca.
+Balas hanya dengan JSON berbentuk:
+{"inti":"...","poin":[{"waktu":"MM:SS","judul":"...","isi":"..."}],"kesimpulan":"..."}
+Aturan:
+- inti: paling banyak 2 kalimat pendek.
+- poin: 4 sampai 7 poin, urut waktu, tersebar dari awal sampai akhir video.
+- judul: paling banyak 6 kata.
+- isi: 1 atau 2 kalimat pendek, sebutkan angka atau contoh penting bila ada.
+- waktu: MM:SS, atau H:MM:SS bila lebih dari 1 jam.
+- kesimpulan: paling banyak 2 kalimat.
+- Jelaskan istilah teknis secara singkat.
+- Jika sesuatu adalah pendapat pembicara, tulis sebagai pendapat.
+- Jangan memakai Markdown dan jangan menambah informasi di luar video.`;
+
+async function summarize(url, seconds, out, signal){
+  const models = [...new Set([$("model").value.trim(),
+    "gemini-3.5-flash-lite", "gemini-3.6-flash"].filter(Boolean))];
+  let lastError;
+  for (const model of models) {
+    out.replaceChildren(el("p", "Meringkas dengan " + model + "..."));
+    try {
+      const d = await getJson(
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+          + encodeURIComponent(model) + ":generateContent",
+        {
+          method: "POST",
+          signal,
+          headers: { "Content-Type": "application/json",
+            "x-goog-api-key": $("gm").value.trim() },
+          body: JSON.stringify({
+            contents: [{ parts: [{ file_data: { file_uri: url } }, { text: PROMPT }] }],
+            generationConfig: { responseMimeType: "application/json",
+              mediaResolution: "MEDIA_RESOLUTION_LOW" }
+          })
+        }
+      );
+      addUsage({ sum: 1, sec: seconds, tokens: d.usageMetadata?.totalTokenCount || 0 });
+      const text = (d.candidates?.[0]?.content?.parts || [])
+        .filter(p => !p.thought).map(p => p.text || "").join("").trim();
+      showSummary(text, url, seconds, out, model);
+      return;
+    } catch (err) {
+      if (err.name === "AbortError") {
+        out.replaceChildren(el("p", "Dibatalkan."));
+        return;
       }
-    );
-    const parts = d.candidates?.[0]?.content?.parts || [];
-    out.textContent = parts.filter(p => !p.thought).map(p => p.text || "").join("").trim()
-      || "Ringkasan tidak tersedia untuk video ini.";
-  } catch (err) {
-    out.textContent = "Gagal meringkas: " + err.message;
-  } finally {
-    btn.disabled = false;
+      lastError = err;
+      if (![429, 500, 503].includes(err.status)) break;
+    }
   }
+  out.replaceChildren(el("p", "Gagal meringkas: " + lastError.message));
+}
+
+function box(title, text){
+  const b = el("div", "", "box");
+  b.append(el("h3", title), el("p", String(text)));
+  return b;
+}
+
+function showSummary(text, url, seconds, out, model){
+  let data;
+  try {
+    data = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+  } catch {}
+  if (!data || !data.inti) {
+    out.replaceChildren(el("p", text || "Ringkasan tidak tersedia untuk video ini.", "raw"));
+    return;
+  }
+  out.replaceChildren(box("Inti", data.inti));
+  const points = Array.isArray(data.poin) ? data.poin : [];
+  if (points.length) out.append(el("h3", "Poin penting"));
+  points.forEach(p => {
+    const item = el("div", "", "point");
+    const time = String(p.waktu || "");
+    if (/^\d{1,3}(:\d{2}){1,2}$/.test(time)) {
+      const t = time.split(":").reduce((a, b) => a * 60 + Number(b), 0);
+      if (!seconds || t <= seconds) {
+        const a = el("a", time, "time");
+        a.href = url + "&t=" + t + "s";
+        a.target = "_blank";
+        item.append(a);
+      }
+    }
+    item.append(el("strong", String(p.judul || "")), el("p", String(p.isi || "")));
+    out.append(item);
+  });
+  if (data.kesimpulan) out.append(box("Kesimpulan", data.kesimpulan));
+  out.append(el("p", "Dibuat AI (" + model + "). Bisa keliru, cek videonya untuk hal penting.", "note"));
 }
 </script>
 </body>
