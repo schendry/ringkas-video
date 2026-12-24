@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Ringkas Video</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.5 system-ui;background:#f4f6f5;color:#17231f}
+h1{font-size:22px}
+form{display:flex;gap:8px}
+input{width:100%;padding:12px;font-size:16px;border:1px solid #b9c5c0;border-radius:10px}
+button{padding:12px 16px;font-size:15px;border:0;border-radius:10px;background:#0b6b50;color:#fff}
+button:disabled{opacity:.5}
+details,.card{background:#fff;border-radius:14px;padding:14px;margin:14px 0}
+details label{display:block;margin:10px 0}
+.card img{width:100%;border-radius:10px}
+.card h2{font-size:17px;margin:8px 0 2px}
+.channel{color:#5a6a64;margin:0 0 10px}
+.card a{margin-left:12px;color:#0b6b50}
+.summary{white-space:pre-wrap;margin-top:12px}
+.summary:empty{display:none}
+</style>
+</head>
+<body>
+<h1>Ringkas Video</h1>
+<form id="form">
+  <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" required>
+  <button>Cari</button>
+</form>
+<details id="settings">
+  <summary>Pengaturan</summary>
+  <label>YouTube API key<input id="yt" type="password" autocomplete="off"></label>
+  <label>Gemini API key<input id="gm" type="password" autocomplete="off"></label>
+  <label>Model<input id="model"></label>
+  <button id="save" type="button">Simpan</button>
+</details>
+<p id="status" role="status"></p>
+<main id="results"></main>
+
+<script>
+const $ = id => document.getElementById(id);
+const store = {
+  get(k){ try { return localStorage.getItem("rv_" + k) || ""; } catch { return ""; } },
+  set(k,v){ try { localStorage.setItem("rv_" + k, v); return true; } catch { return false; } }
+};
+$("yt").value = store.get("yt");
+$("gm").value = store.get("gm");
+$("model").value = store.get("model") || "gemini-3.8-flash";
+if (!$("yt").value || !$("gm").value) $("settings").open = true;
+
+$("save").onclick = () => {
+  const ok = ["yt","gm","model"].map(k => store.set(k, $(k).value.trim())).every(Boolean);
+  $("status").textContent = ok ? "Tersimpan di ponsel ini." : "Browser menolak menyimpan.";
+  if (ok) $("settings").open = false;
+};
+
+function el(tag, text, cls){
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function decode(s){
+  const t = document.createElement("textarea");
+  t.innerHTML = s;
+  return t.value;
+}
+async function getJson(url, options){
+  const r = await fetch(url, options);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error?.message || "Kesalahan " + r.status);
+  return d;
+}
+
+$("form").onsubmit = async e => {
+  e.preventDefault();
+  const btn = $("form").querySelector("button");
+  btn.disabled = true;
+  $("results").replaceChildren();
+  $("status").textContent = "Mencari...";
+  try {
+    const params = new URLSearchParams({
+      part: "snippet", type: "video", maxResults: "10",
+      q: $("q").value.trim(), key: $("yt").value.trim()
+    });
+    const d = await getJson("https://www.googleapis.com/youtube/v3/search?" + params);
+    const items = d.items || [];
+    $("status").textContent = items.length ? "" : "Tidak ada hasil.";
+    items.forEach(addCard);
+  } catch (err) {
+    $("status").textContent = "Gagal mencari: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+function addCard(item){
+  const s = item.snippet;
+  const url = "https://www.youtube.com/watch?v=" + item.id.videoId;
+  const card = el("article", "", "card");
+  const img = el("img");
+  img.src = s.thumbnails.medium.url;
+  img.alt = "";
+  const btn = el("button", "Ringkas");
+  const link = el("a", "Tonton");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  const out = el("div", "", "summary");
+  btn.onclick = () => summarize(url, btn, out);
+  card.append(img, el("h2", decode(s.title)),
+    el("p", decode(s.channelTitle), "channel"), btn, link, out);
+  $("results").append(card);
+}
+
+async function summarize(url, btn, out){
+  btn.disabled = true;
+  out.textContent = "Meringkas, video panjang bisa butuh waktu lebih lama...";
+  try {
+    const model = encodeURIComponent($("model").value.trim());
+    const d = await getJson(
+      "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": $("gm").value.trim()
+        },
+        body: JSON.stringify({ contents: [{ parts: [
+          { file_data: { file_uri: url } },
+          { text: "Ringkas video ini dalam bahasa Indonesia. Tulis inti video dalam 2 kalimat, lalu 5 poin penting dengan timestamp, lalu kesimpulan. Gunakan teks biasa tanpa Markdown. Jangan menambah informasi yang tidak ada di video." }
+        ] }] })
+      }
+    );
+    const parts = d.candidates?.[0]?.content?.parts || [];
+    out.textContent = parts.filter(p => !p.thought).map(p => p.text || "").join("").trim()
+      || "Ringkasan tidak tersedia untuk video ini.";
+  } catch (err) {
+    out.textContent = "Gagal meringkas: " + err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+</script>
+</body>
+</html>
