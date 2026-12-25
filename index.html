@@ -8,19 +8,26 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.55 system-ui;background:#f4f6f5;color:#17231f}
-h1{font-size:22px}
-form{display:flex;gap:8px}
+h1{font-size:22px;margin:0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px}
+form{display:flex;gap:8px;position:relative}
 input,select{width:100%;padding:12px;font-size:16px;border:1px solid #b9c5c0;border-radius:10px;background:#fff;color:#17231f}
-button{padding:12px 16px;font-size:15px;border:0;border-radius:10px;background:#0b6b50;color:#fff}
+button{padding:12px 16px;font:inherit;font-size:15px;border:0;border-radius:10px;background:#0b6b50;color:#fff}
 button:disabled{opacity:.5}
 button.cancel{background:#a33a2a}
-details,.card{background:#fff;border-radius:14px;padding:14px;margin:14px 0}
+button.light{background:#dfe9e5;color:#0b6b50}
+#suggest{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:5;background:#fff;border:1px solid #b9c5c0;border-radius:10px;overflow:hidden;box-shadow:0 6px 18px #0003}
+#suggest button{display:block;width:100%;text-align:left;background:none;color:#17231f;border-radius:0;border-bottom:1px solid #edf1ef;overflow-wrap:anywhere}
+details{background:#fff;border-radius:14px;padding:14px;margin:14px 0}
 details label{display:block;margin:10px 0}
+dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padding:16px;border:0;background:#f4f6f5;color:#17231f}
+.tabs{display:flex;gap:8px;margin-bottom:12px}
+.tabs button{flex:1}
 .hist{display:flex;border-bottom:1px solid #dfe6e3}
 .hist button{background:none;color:#17231f;border-radius:0}
 .hist .again{flex:1;min-width:0;text-align:left;padding-left:0;overflow-wrap:anywhere}
 .hist .remove{color:#a33a2a;font-size:20px;line-height:1}
-#clear{margin-top:12px;background:#a33a2a}
+#clear{margin-top:16px;background:#a33a2a}
 .meter{margin:12px 0}
 .row{display:flex;justify-content:space-between;gap:8px;font-size:14px}
 .bar{height:8px;border-radius:4px;background:#dfe6e3;margin-top:4px;overflow:hidden}
@@ -28,16 +35,21 @@ details label{display:block;margin:10px 0}
 .bar .warn{background:#c77a12}
 .bar .full{background:#a33a2a}
 .note{font-size:13px;color:#5a6a64;margin:8px 0 0}
-.card img{width:100%;border-radius:10px}
-.card h2{font-size:17px;line-height:1.35;margin:8px 0 2px}
-.channel{color:#5a6a64;margin:0}
-.info{color:#5a6a64;font-size:14px;margin:0 0 10px}
+#results{background:#fff;border-radius:14px;padding:0 14px;margin:14px 0}
+#results:empty{display:none}
+.item + .item{border-top:1px solid #dfe6e3}
+.head{display:block;width:100%;text-align:left;background:none;color:#17231f;padding:12px 0;border-radius:0}
+.head span{display:block;overflow-wrap:anywhere}
+.name{font-weight:600;line-height:1.35}
+.info{color:#5a6a64;font-size:13px;margin-top:3px}
+.body{padding-bottom:16px}
+.body img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;margin-bottom:12px;background:#dfe6e3}
 .watch{margin-left:12px;color:#0b6b50}
 .summary{margin-top:14px;overflow-wrap:anywhere}
 .summary:empty{display:none}
 .summary h3{font-size:16px;margin:18px 0 8px}
 .box{background:#e8f2ee;border-radius:10px;padding:12px}
-.box h3{margin:0 0 4px}
+.summary .box h3{margin:0 0 4px}
 .box p{margin:0}
 .point{border-top:1px solid #dfe6e3;padding:12px 0}
 .point p{margin:4px 0 0}
@@ -47,16 +59,15 @@ details label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
-<h1>Ringkas Video</h1>
+<div class="top">
+  <h1>Ringkas Video</h1>
+  <button id="openHist" class="light" type="button">Riwayat</button>
+</div>
 <form id="form">
-  <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" required>
-  <button>Cari</button>
+  <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" autocomplete="off" required>
+  <button id="go">Cari</button>
+  <div id="suggest" hidden></div>
 </form>
-<details id="history">
-  <summary>Riwayat pencarian</summary>
-  <div id="histList"></div>
-  <button id="clear" type="button">Hapus semua</button>
-</details>
 <details id="usage">
   <summary>Pemakaian hari ini</summary>
   <div id="meters"></div>
@@ -76,6 +87,19 @@ details label{display:block;margin:10px 0}
   <option value="date">Urutkan: terbaru</option>
 </select>
 <main id="results"></main>
+
+<dialog id="history">
+  <div class="top">
+    <h1>Riwayat</h1>
+    <button id="closeHist" class="light" type="button">Tutup</button>
+  </div>
+  <div class="tabs">
+    <button id="tabSearch" type="button">Pencarian</button>
+    <button id="tabSaved" type="button">Ringkasan</button>
+  </div>
+  <div id="histList"></div>
+  <button id="clear" type="button">Hapus semua</button>
+</dialog>
 
 <script>
 const $ = id => document.getElementById(id);
@@ -117,43 +141,150 @@ async function getJson(url, options){
   return d;
 }
 
-/* Riwayat pencarian */
-function readHistory(){
+/* Data riwayat dan ringkasan tersimpan */
+function readList(key){
   try {
-    const h = JSON.parse(store.get("history"));
-    return Array.isArray(h) ? h.filter(x => typeof x === "string") : [];
+    const list = JSON.parse(store.get(key));
+    return Array.isArray(list) ? list : [];
   } catch { return []; }
 }
-function saveHistory(list){
-  store.set("history", JSON.stringify(list.slice(0, 10)));
-  drawHistory();
+function readHistory(){ return readList("history").filter(x => typeof x === "string"); }
+function saveHistory(list){ return store.set("history", JSON.stringify(list.slice(0, 30))); }
+function readSaved(){ return readList("saved").filter(x => x && x.id && x.text); }
+function writeSaved(list){ return store.set("saved", JSON.stringify(list.slice(0, 50))); }
+function findSaved(id){ return readSaved().find(x => x.id === id); }
+function saveSummary(video, text, model){
+  return writeSaved([{ id: video.id, title: video.title, channel: video.channel,
+    seconds: video.seconds, text, model, at: Date.now() },
+    ...readSaved().filter(x => x.id !== video.id)]);
+}
+
+/* Halaman riwayat */
+let tab = "search";
+let clearTimer;
+function resetClear(){
+  clearTimeout(clearTimer);
+  delete $("clear").dataset.sure;
+  $("clear").textContent = "Hapus semua";
+}
+function histRow(title, note, onOpen, onRemove){
+  const row = el("div", "", "hist");
+  const again = el("button", title, "again");
+  again.type = "button";
+  if (note) again.append(el("div", note, "info"));
+  again.onclick = onOpen;
+  const remove = el("button", "×", "remove");
+  remove.type = "button";
+  remove.setAttribute("aria-label", "Hapus " + title);
+  remove.onclick = () => { onRemove(); drawHistory(); };
+  row.append(again, remove);
+  return row;
 }
 function drawHistory(){
-  const list = readHistory();
+  resetClear();
+  const isSearch = tab === "search";
+  $("tabSearch").className = isSearch ? "" : "light";
+  $("tabSaved").className = isSearch ? "light" : "";
+  const list = isSearch ? readHistory() : readSaved();
   $("clear").hidden = !list.length;
   if (!list.length) {
-    $("histList").replaceChildren(el("p", "Belum ada pencarian.", "note"));
+    $("histList").replaceChildren(el("p",
+      isSearch ? "Belum ada pencarian." : "Belum ada ringkasan tersimpan.", "note"));
     return;
   }
-  $("histList").replaceChildren(...list.map(q => {
-    const row = el("div", "", "hist");
-    const again = el("button", q, "again");
-    again.type = "button";
-    again.onclick = () => {
-      $("q").value = q;
-      $("history").open = false;
+  $("histList").replaceChildren(...list.map(x => isSearch
+    ? histRow(x, "", () => {
+        $("history").close();
+        $("q").value = x;
+        search();
+      }, () => saveHistory(readHistory().filter(y => y !== x)))
+    : histRow(x.title, [x.channel, dateText(x.at)].filter(Boolean).join(" · "),
+        () => openSaved(x),
+        () => writeSaved(readSaved().filter(y => y.id !== x.id)))));
+}
+$("openHist").onclick = () => {
+  hideSuggest();
+  drawHistory();
+  $("history").showModal();
+};
+$("closeHist").onclick = () => $("history").close();
+$("tabSearch").onclick = () => { tab = "search"; drawHistory(); };
+$("tabSaved").onclick = () => { tab = "saved"; drawHistory(); };
+$("clear").onclick = () => {
+  if (!$("clear").dataset.sure) {
+    $("clear").dataset.sure = "1";
+    $("clear").textContent = "Ketuk lagi untuk menghapus";
+    clearTimer = setTimeout(resetClear, 4000);
+    return;
+  }
+  if (tab === "search") saveHistory([]); else writeSaved([]);
+  drawHistory();
+};
+function openSaved(v){
+  $("history").close();
+  ++turn;
+  clearResults();
+  $("status").textContent = "";
+  addCard(v.id, { title: v.title, channelTitle: v.channel }, { seconds: v.seconds }, 0).open();
+  $("results").scrollIntoView();
+}
+
+/* Saran pencarian */
+let sugTurn = 0;
+let sugTimer;
+function hideSuggest(){
+  ++sugTurn;
+  clearTimeout(sugTimer);
+  $("suggest").hidden = true;
+}
+function drawSuggest(list){
+  const seen = new Set();
+  const unique = list.filter(x => {
+    const k = x.toLowerCase();
+    return !seen.has(k) && seen.add(k);
+  }).slice(0, 8);
+  $("suggest").hidden = !unique.length;
+  $("suggest").replaceChildren(...unique.map(x => {
+    const b = el("button", x);
+    b.type = "button";
+    b.onclick = () => {
+      $("q").value = x;
+      $("q").blur();
       search();
     };
-    const remove = el("button", "×", "remove");
-    remove.type = "button";
-    remove.setAttribute("aria-label", "Hapus " + q);
-    remove.onclick = () => saveHistory(readHistory().filter(x => x !== q));
-    row.append(again, remove);
-    return row;
+    return b;
   }));
 }
-$("clear").onclick = () => saveHistory([]);
-drawHistory();
+function loadSuggest(q, local, mine){
+  const name = "rvSuggest" + mine;
+  const s = document.createElement("script");
+  window[name] = d => {
+    if (mine !== sugTurn || !Array.isArray(d?.[1])) return;
+    const words = d[1].map(x => Array.isArray(x) ? x[0] : x)
+      .filter(x => typeof x === "string").map(decode);
+    drawSuggest([...local, ...words]);
+  };
+  s.onload = s.onerror = () => { s.remove(); delete window[name]; };
+  s.src = "https://suggestqueries.google.com/complete/search?" + new URLSearchParams({
+    client: "youtube", ds: "yt", hl: "id", gl: "ID", ie: "utf-8", oe: "utf-8",
+    q, callback: name });
+  document.head.append(s);
+}
+function updateSuggest(){
+  const mine = ++sugTurn;
+  clearTimeout(sugTimer);
+  const q = $("q").value.trim();
+  if (!q) { drawSuggest(readHistory().slice(0, 5)); return; }
+  const local = readHistory()
+    .filter(x => x.toLowerCase().includes(q.toLowerCase())).slice(0, 3);
+  drawSuggest(local);
+  if (q.length >= 2) sugTimer = setTimeout(() => loadSuggest(q, local, mine), 250);
+}
+$("q").addEventListener("input", updateSuggest);
+$("q").addEventListener("focus", updateSuggest);
+document.addEventListener("pointerdown", e => {
+  if (!$("form").contains(e.target)) hideSuggest();
+});
 
 /* Pemakaian: dihitung per hari menurut waktu Pasifik */
 function pacificDay(){
@@ -221,8 +352,8 @@ function clock(s){
   const ss = String(s % 60).padStart(2, "0");
   return h ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss;
 }
-function dateText(iso){
-  const d = new Date(iso || "");
+function dateText(value){
+  const d = new Date(value || "");
   return isNaN(d) ? "" : d.toLocaleDateString("id-ID",
     { day: "numeric", month: "short", year: "numeric" });
 }
@@ -270,8 +401,9 @@ function clearResults(){
 }
 
 async function search(){
+  hideSuggest();
   const q = $("q").value.trim();
-  const btn = $("form").querySelector("button");
+  const btn = $("go");
   if (!q || btn.disabled) return;
   const mine = ++turn;
   btn.disabled = true;
@@ -303,64 +435,118 @@ $("form").onsubmit = e => {
 
 /* Dipanggil saat video dibagikan dari YouTube */
 async function receiveShare(text){
+  hideSuggest();
+  if ($("history").open) $("history").close();
   const m = /(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/.exec(text || "");
   if (!m) {
     $("status").textContent = "Tautan YouTube tidak ditemukan.";
     return;
   }
+  const id = m[1];
+  const saved = findSaved(id);
+  if (saved) { openSaved(saved); return; }
   if (!$("gm").value.trim()) {
     $("settings").open = true;
     $("status").textContent = "Isi Gemini API key dulu, lalu bagikan lagi videonya.";
     return;
   }
   const mine = ++turn;
-  const id = m[1];
   clearResults();
   $("status").textContent = "Mengambil info video...";
   const info = (await videoInfo([id]))[id];
   if (mine !== turn) return;
   $("status").textContent = "";
-  addCard(id, info?.snippet || {
-    title: "Video dari YouTube",
-    channelTitle: "YouTube",
-    thumbnails: { medium: { url: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" } }
-  }, info, 0);
-  $("results").querySelector("button").click();
+  const card = addCard(id, info?.snippet || {
+    title: "Video dari YouTube", channelTitle: "YouTube" }, info, 0);
+  card.open();
+  card.run();
   $("results").scrollIntoView();
 }
 
+/* Satu baris hasil: gambar dan tombol muncul saat diketuk */
 function addCard(id, s, info, order){
   const seconds = info?.seconds || 0;
   const url = "https://www.youtube.com/watch?v=" + id;
   const title = decode(s.title);
-  const card = el("article", "", "card");
+  const channel = decode(s.channelTitle);
+  const video = { id, url, seconds, title, channel };
+
+  const card = el("article", "", "item");
   card.dataset.order = order;
   card.dataset.views = Number(info?.views) || 0;
   card.dataset.date = Date.parse(s.publishedAt) || 0;
+
+  const head = el("button", "", "head");
+  head.type = "button";
+  head.setAttribute("aria-expanded", "false");
+  const line = el("span", "", "info");
+  head.append(el("span", title, "name"), line);
+
+  const body = el("div", "", "body");
+  body.hidden = true;
   const img = el("img");
-  img.src = s.thumbnails?.medium?.url || "";
   img.alt = "";
-  const details = [dateText(s.publishedAt), viewText(info?.views),
-    seconds ? clock(seconds) : ""].filter(Boolean).join(" · ");
-  const btn = el("button", "Ringkas");
+  const btn = el("button");
+  btn.type = "button";
   const link = el("a", "Tonton", "watch");
   link.href = url;
   link.target = "_blank";
   const out = el("div", "", "summary");
+  body.append(img, btn, link, out);
+
+  function refresh(){
+    const saved = findSaved(id);
+    btn.textContent = saved ? "Ringkas ulang" : "Ringkas";
+    line.textContent = [channel, dateText(s.publishedAt), viewText(info?.views),
+      seconds ? clock(seconds) : "", saved ? "✓ Tersimpan" : ""].filter(Boolean).join(" · ");
+  }
+  function showSaved(){
+    const saved = findSaved(id);
+    if (!saved) return;
+    showSummary(saved.text, video, out, saved.model);
+    out.append(el("p", "Disimpan " + dateText(saved.at) + ".", "note"));
+  }
+  function toggle(show){
+    if (show) {
+      document.querySelectorAll("#results .item").forEach(c => {
+        if (c === card) return;
+        c.querySelector(".body").hidden = true;
+        c.querySelector(".head").setAttribute("aria-expanded", "false");
+      });
+      if (!img.src) img.src = s.thumbnails?.medium?.url
+        || "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+      if (!out.hasChildNodes()) showSaved();
+    }
+    body.hidden = !show;
+    head.setAttribute("aria-expanded", String(show));
+  }
+  head.onclick = () => {
+    const show = body.hidden;
+    toggle(show);
+    if (show) card.scrollIntoView({ block: "nearest" });
+  };
+
   let running = null;
   btn.onclick = async () => {
     if (running) { running.abort(); return; }
     running = new AbortController();
     btn.textContent = "Batal";
     btn.className = "cancel";
-    await summarize({ url, seconds, title }, out, running.signal);
+    const ok = await summarize(video, out, running.signal);
     running = null;
-    btn.textContent = "Ringkas ulang";
     btn.className = "";
+    if (!ok && findSaved(id)) {
+      const message = out.firstChild;
+      showSaved();
+      out.prepend(message);
+    }
+    refresh();
   };
-  card.append(img, el("h2", title), el("p", decode(s.channelTitle), "channel"),
-    el("p", details, "info"), btn, link, out);
+
+  refresh();
+  card.append(head, body);
   $("results").append(card);
+  return { open: () => toggle(true), run: () => btn.click() };
 }
 
 const PROMPT = `Ringkas video ini dalam bahasa Indonesia yang sederhana dan mudah dibaca.
@@ -377,43 +563,76 @@ Aturan:
 - Jika sesuatu adalah pendapat pembicara, tulis sebagai pendapat.
 - Jangan memakai Markdown dan jangan menambah informasi di luar video.`;
 
+function wait(ms, signal){
+  return new Promise((ok, fail) => {
+    const stop = () => {
+      clearTimeout(timer);
+      fail(new DOMException("Dibatalkan", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      ok();
+    }, ms);
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  });
+}
+
+function failText(err){
+  if (err.status === 429) return "Kuota Gemini habis atau terlalu banyak permintaan. Coba lagi beberapa menit lagi, atau besok.";
+  if ([500, 503, 504].includes(err.status)) return "Server Gemini sedang penuh. Coba lagi nanti.";
+  return "Gagal meringkas: " + err.message;
+}
+
 async function summarize(video, out, signal){
-  const models = [...new Set([$("model").value.trim(),
+  let models = [...new Set([$("model").value.trim(),
     "gemini-3.5-flash-lite", "gemini-3.6-flash"].filter(Boolean))];
   let lastError;
-  for (const model of models) {
-    out.replaceChildren(el("p", "Meringkas dengan " + model + "..."));
-    try {
-      const d = await getJson(
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-          + encodeURIComponent(model) + ":generateContent",
-        {
-          method: "POST",
-          signal,
-          headers: { "Content-Type": "application/json",
-            "x-goog-api-key": $("gm").value.trim() },
-          body: JSON.stringify({
-            contents: [{ parts: [{ file_data: { file_uri: video.url } }, { text: PROMPT }] }],
-            generationConfig: { responseMimeType: "application/json",
-              mediaResolution: "MEDIA_RESOLUTION_LOW" }
-          })
-        }
-      );
-      addUsage({ sum: 1, sec: video.seconds, tokens: d.usageMetadata?.totalTokenCount || 0 });
-      const text = (d.candidates?.[0]?.content?.parts || [])
-        .filter(p => !p.thought).map(p => p.text || "").join("").trim();
-      showSummary(text, video, out, model);
-      return;
-    } catch (err) {
-      if (err.name === "AbortError") {
-        out.replaceChildren(el("p", "Dibatalkan."));
-        return;
+  try {
+    for (const pause of [0, 5, 15]) {
+      if (pause) {
+        out.replaceChildren(el("p", "Server sibuk. Mencoba lagi dalam " + pause + " detik..."));
+        await wait(pause * 1000, signal);
       }
-      lastError = err;
-      if (![429, 500, 503].includes(err.status)) break;
+      for (const model of [...models]) {
+        out.replaceChildren(el("p", "Meringkas dengan " + model + "..."));
+        try {
+          const d = await getJson(
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+              + encodeURIComponent(model) + ":generateContent",
+            {
+              method: "POST",
+              signal,
+              headers: { "Content-Type": "application/json",
+                "x-goog-api-key": $("gm").value.trim() },
+              body: JSON.stringify({
+                contents: [{ parts: [{ file_data: { file_uri: video.url } }, { text: PROMPT }] }],
+                generationConfig: { responseMimeType: "application/json",
+                  mediaResolution: "MEDIA_RESOLUTION_LOW" }
+              })
+            }
+          );
+          if (signal.aborted) throw new DOMException("Dibatalkan", "AbortError");
+          addUsage({ sum: 1, sec: video.seconds, tokens: d.usageMetadata?.totalTokenCount || 0 });
+          const text = (d.candidates?.[0]?.content?.parts || [])
+            .filter(p => !p.thought).map(p => p.text || "").join("").trim();
+          if (showSummary(text, video, out, model) && !saveSummary(video, text, model))
+            out.append(el("p", "Ringkasan gagal disimpan di ponsel.", "note"));
+          return true;
+        } catch (err) {
+          if (err.name === "AbortError") throw err;
+          lastError = err;
+          if ([404, 429].includes(err.status)) models = models.filter(m => m !== model);
+          else if (![500, 503, 504].includes(err.status)) throw err;
+        }
+      }
+      if (!models.length) break;
     }
+    throw lastError;
+  } catch (err) {
+    out.replaceChildren(el("p", err.name === "AbortError" ? "Dibatalkan." : failText(err)));
+    return false;
   }
-  out.replaceChildren(el("p", "Gagal meringkas: " + lastError.message));
 }
 
 function box(title, text){
@@ -433,6 +652,7 @@ function shareButton(video, body){
   return btn;
 }
 
+/* Mengembalikan true bila ringkasan lengkap dan layak disimpan */
 function showSummary(text, video, out, model){
   let data;
   try {
@@ -441,11 +661,11 @@ function showSummary(text, video, out, model){
   if (!data || !data.inti) {
     out.replaceChildren(el("p", text || "Ringkasan tidak tersedia untuk video ini.", "raw"));
     if (text) out.append(shareButton(video, text));
-    return;
+    return false;
   }
   let body = "INTI\n" + data.inti;
   out.replaceChildren(box("Inti", data.inti));
-  const points = Array.isArray(data.poin) ? data.poin : [];
+  const points = (Array.isArray(data.poin) ? data.poin : []).filter(Boolean);
   if (points.length) {
     out.append(el("h3", "Poin penting"));
     body += "\n\nPOIN PENTING";
@@ -474,6 +694,7 @@ function showSummary(text, video, out, model){
   }
   out.append(shareButton(video, body),
     el("p", "Dibuat AI (" + model + "). Bisa keliru, cek videonya untuk hal penting.", "note"));
+  return true;
 }
 </script>
 </body>
