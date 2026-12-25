@@ -39,6 +39,47 @@ details label{display:block;margin:10px 0}
 </style>
 </head>
 <body>
+  <script>
+let shareCount = 0;
+async function receiveShare(text){
+  const turn = ++shareCount;
+  const m = /(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/.exec(text || "");
+  if (!m) {
+    $("status").textContent = "Tautan YouTube tidak ditemukan.";
+    return;
+  }
+  if (!$("gm").value.trim()) {
+    $("settings").open = true;
+    $("status").textContent = "Isi Gemini API key dulu, lalu bagikan lagi videonya.";
+    return;
+  }
+  const id = m[1];
+  document.querySelectorAll("#results button.cancel").forEach(b => b.click());
+  $("results").replaceChildren();
+  $("status").textContent = "Mengambil info video...";
+  let snippet = {
+    title: "Video dari YouTube",
+    channelTitle: "YouTube",
+    thumbnails: { medium: { url: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" } }
+  };
+  let seconds = 0;
+  try {
+    const p = new URLSearchParams({ part: "snippet,contentDetails", id,
+      key: $("yt").value.trim() });
+    const d = await getJson("https://www.googleapis.com/youtube/v3/videos?" + p);
+    if (d.items?.[0]) {
+      snippet = d.items[0].snippet;
+      seconds = isoSeconds(d.items[0].contentDetails?.duration);
+    }
+  } catch {}
+  if (turn !== shareCount) return;
+  $("status").textContent = "";
+  $("results").replaceChildren();
+  addCard({ id: { videoId: id }, snippet }, seconds);
+  $("results").querySelector("button").click();
+  $("results").scrollIntoView();
+}
+</script>
 <h1>Ringkas Video</h1>
 <form id="form">
   <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" required>
