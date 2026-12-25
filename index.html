@@ -6,15 +6,21 @@
 <title>Ringkas Video</title>
 <style>
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0 auto;max-width:640px;padding:16px;font:16px/1.55 system-ui;background:#f4f6f5;color:#17231f}
 h1{font-size:22px}
 form{display:flex;gap:8px}
-input{width:100%;padding:12px;font-size:16px;border:1px solid #b9c5c0;border-radius:10px}
+input,select{width:100%;padding:12px;font-size:16px;border:1px solid #b9c5c0;border-radius:10px;background:#fff;color:#17231f}
 button{padding:12px 16px;font-size:15px;border:0;border-radius:10px;background:#0b6b50;color:#fff}
 button:disabled{opacity:.5}
 button.cancel{background:#a33a2a}
 details,.card{background:#fff;border-radius:14px;padding:14px;margin:14px 0}
 details label{display:block;margin:10px 0}
+.hist{display:flex;border-bottom:1px solid #dfe6e3}
+.hist button{background:none;color:#17231f;border-radius:0}
+.hist .again{flex:1;min-width:0;text-align:left;padding-left:0;overflow-wrap:anywhere}
+.hist .remove{color:#a33a2a;font-size:20px;line-height:1}
+#clear{margin-top:12px;background:#a33a2a}
 .meter{margin:12px 0}
 .row{display:flex;justify-content:space-between;gap:8px;font-size:14px}
 .bar{height:8px;border-radius:4px;background:#dfe6e3;margin-top:4px;overflow:hidden}
@@ -24,7 +30,8 @@ details label{display:block;margin:10px 0}
 .note{font-size:13px;color:#5a6a64;margin:8px 0 0}
 .card img{width:100%;border-radius:10px}
 .card h2{font-size:17px;line-height:1.35;margin:8px 0 2px}
-.channel{color:#5a6a64;margin:0 0 10px}
+.channel{color:#5a6a64;margin:0}
+.info{color:#5a6a64;font-size:14px;margin:0 0 10px}
 .watch{margin-left:12px;color:#0b6b50}
 .summary{margin-top:14px;overflow-wrap:anywhere}
 .summary:empty{display:none}
@@ -36,56 +43,21 @@ details label{display:block;margin:10px 0}
 .point p{margin:4px 0 0}
 .time{display:inline-block;background:#0b6b50;color:#fff;text-decoration:none;font-size:14px;padding:4px 10px;border-radius:8px;margin-right:8px}
 .raw{white-space:pre-wrap}
+.share{margin-top:12px}
 </style>
 </head>
 <body>
-  <script>
-let shareCount = 0;
-async function receiveShare(text){
-  const turn = ++shareCount;
-  const m = /(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/.exec(text || "");
-  if (!m) {
-    $("status").textContent = "Tautan YouTube tidak ditemukan.";
-    return;
-  }
-  if (!$("gm").value.trim()) {
-    $("settings").open = true;
-    $("status").textContent = "Isi Gemini API key dulu, lalu bagikan lagi videonya.";
-    return;
-  }
-  const id = m[1];
-  document.querySelectorAll("#results button.cancel").forEach(b => b.click());
-  $("results").replaceChildren();
-  $("status").textContent = "Mengambil info video...";
-  let snippet = {
-    title: "Video dari YouTube",
-    channelTitle: "YouTube",
-    thumbnails: { medium: { url: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" } }
-  };
-  let seconds = 0;
-  try {
-    const p = new URLSearchParams({ part: "snippet,contentDetails", id,
-      key: $("yt").value.trim() });
-    const d = await getJson("https://www.googleapis.com/youtube/v3/videos?" + p);
-    if (d.items?.[0]) {
-      snippet = d.items[0].snippet;
-      seconds = isoSeconds(d.items[0].contentDetails?.duration);
-    }
-  } catch {}
-  if (turn !== shareCount) return;
-  $("status").textContent = "";
-  $("results").replaceChildren();
-  addCard({ id: { videoId: id }, snippet }, seconds);
-  $("results").querySelector("button").click();
-  $("results").scrollIntoView();
-}
-</script>
 <h1>Ringkas Video</h1>
 <form id="form">
   <input id="q" type="search" placeholder="Cari di YouTube" aria-label="Cari di YouTube" required>
   <button>Cari</button>
 </form>
-<details id="usage" open>
+<details id="history">
+  <summary>Riwayat pencarian</summary>
+  <div id="histList"></div>
+  <button id="clear" type="button">Hapus semua</button>
+</details>
+<details id="usage">
   <summary>Pemakaian hari ini</summary>
   <div id="meters"></div>
 </details>
@@ -98,6 +70,11 @@ async function receiveShare(text){
   <button id="save" type="button">Simpan</button>
 </details>
 <p id="status" role="status"></p>
+<select id="sort" aria-label="Urutkan hasil" hidden>
+  <option value="order">Urutkan: paling relevan</option>
+  <option value="views">Urutkan: penonton terbanyak</option>
+  <option value="date">Urutkan: terbaru</option>
+</select>
 <main id="results"></main>
 
 <script>
@@ -126,7 +103,7 @@ function el(tag, text, cls){
 }
 function decode(s){
   const t = document.createElement("textarea");
-  t.innerHTML = s;
+  t.innerHTML = s || "";
   return t.value;
 }
 async function getJson(url, options){
@@ -139,6 +116,44 @@ async function getJson(url, options){
   }
   return d;
 }
+
+/* Riwayat pencarian */
+function readHistory(){
+  try {
+    const h = JSON.parse(store.get("history"));
+    return Array.isArray(h) ? h.filter(x => typeof x === "string") : [];
+  } catch { return []; }
+}
+function saveHistory(list){
+  store.set("history", JSON.stringify(list.slice(0, 10)));
+  drawHistory();
+}
+function drawHistory(){
+  const list = readHistory();
+  $("clear").hidden = !list.length;
+  if (!list.length) {
+    $("histList").replaceChildren(el("p", "Belum ada pencarian.", "note"));
+    return;
+  }
+  $("histList").replaceChildren(...list.map(q => {
+    const row = el("div", "", "hist");
+    const again = el("button", q, "again");
+    again.type = "button";
+    again.onclick = () => {
+      $("q").value = q;
+      $("history").open = false;
+      search();
+    };
+    const remove = el("button", "×", "remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", "Hapus " + q);
+    remove.onclick = () => saveHistory(readHistory().filter(x => x !== q));
+    row.append(again, remove);
+    return row;
+  }));
+}
+$("clear").onclick = () => saveHistory([]);
+drawHistory();
 
 /* Pemakaian: dihitung per hari menurut waktu Pasifik */
 function pacificDay(){
@@ -195,6 +210,7 @@ function drawUsage(){
 drawUsage();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) drawUsage(); });
 
+/* Info video */
 function isoSeconds(iso){
   const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(iso || "");
   if (!m) return 0;
@@ -205,47 +221,127 @@ function clock(s){
   const ss = String(s % 60).padStart(2, "0");
   return h ? h + ":" + String(m).padStart(2, "0") + ":" + ss : m + ":" + ss;
 }
+function dateText(iso){
+  const d = new Date(iso || "");
+  return isNaN(d) ? "" : d.toLocaleDateString("id-ID",
+    { day: "numeric", month: "short", year: "numeric" });
+}
+function viewText(n){
+  if (n === undefined || n === null) return "";
+  return new Intl.NumberFormat("id-ID", { notation: "compact",
+    maximumFractionDigits: 1 }).format(Number(n)) + " x ditonton";
+}
+async function videoInfo(ids){
+  const info = {};
+  try {
+    const p = new URLSearchParams({ part: "snippet,contentDetails,statistics",
+      id: ids.join(","), key: $("yt").value.trim() });
+    const d = await getJson("https://www.googleapis.com/youtube/v3/videos?" + p);
+    (d.items || []).forEach(v => {
+      info[v.id] = { snippet: v.snippet, views: v.statistics?.viewCount,
+        seconds: isoSeconds(v.contentDetails?.duration) };
+    });
+  } catch {}
+  return info;
+}
 
-$("form").onsubmit = async e => {
-  e.preventDefault();
-  const btn = $("form").querySelector("button");
-  btn.disabled = true;
+/* Urutan hasil */
+if (store.get("sort")) $("sort").value = store.get("sort");
+if (!$("sort").value) $("sort").value = "order";
+function sortCards(){
+  const key = $("sort").value;
+  const cards = [...$("results").children];
+  $("sort").hidden = cards.length < 2;
+  cards.sort((a, b) => key === "order"
+    ? a.dataset.order - b.dataset.order
+    : b.dataset[key] - a.dataset[key] || a.dataset.order - b.dataset.order);
+  $("results").append(...cards);
+}
+$("sort").onchange = () => {
+  store.set("sort", $("sort").value);
+  sortCards();
+};
+
+let turn = 0;
+function clearResults(){
+  document.querySelectorAll("#results button.cancel").forEach(b => b.click());
   $("results").replaceChildren();
+  $("sort").hidden = true;
+}
+
+async function search(){
+  const q = $("q").value.trim();
+  const btn = $("form").querySelector("button");
+  if (!q || btn.disabled) return;
+  const mine = ++turn;
+  btn.disabled = true;
+  clearResults();
+  saveHistory([q, ...readHistory().filter(x => x.toLowerCase() !== q.toLowerCase())]);
   $("status").textContent = "Mencari...";
   try {
-    const key = $("yt").value.trim();
     const params = new URLSearchParams({ part: "snippet", type: "video",
-      maxResults: "10", q: $("q").value.trim(), key });
+      maxResults: "10", q, key: $("yt").value.trim() });
     addUsage({ search: 1 });
     const d = await getJson("https://www.googleapis.com/youtube/v3/search?" + params);
     const items = (d.items || []).filter(i => i.id?.videoId);
-    const durations = {};
-    if (items.length) {
-      try {
-        const p = new URLSearchParams({ part: "contentDetails",
-          id: items.map(i => i.id.videoId).join(","), key });
-        const v = await getJson("https://www.googleapis.com/youtube/v3/videos?" + p);
-        (v.items || []).forEach(i => {
-          durations[i.id] = isoSeconds(i.contentDetails?.duration);
-        });
-      } catch {}
-    }
+    const info = items.length ? await videoInfo(items.map(i => i.id.videoId)) : {};
+    if (mine !== turn) return;
     $("status").textContent = items.length ? "" : "Tidak ada hasil.";
-    items.forEach(i => addCard(i, durations[i.id.videoId] || 0));
+    items.forEach((i, n) => addCard(i.id.videoId, i.snippet, info[i.id.videoId], n));
+    sortCards();
   } catch (err) {
-    $("status").textContent = "Gagal mencari: " + err.message;
+    if (mine === turn) $("status").textContent = "Gagal mencari: " + err.message;
   } finally {
     btn.disabled = false;
   }
+}
+$("form").onsubmit = e => {
+  e.preventDefault();
+  $("q").blur();
+  search();
 };
 
-function addCard(item, seconds){
-  const s = item.snippet;
-  const url = "https://www.youtube.com/watch?v=" + item.id.videoId;
+/* Dipanggil saat video dibagikan dari YouTube */
+async function receiveShare(text){
+  const m = /(?:youtu\.be\/|[?&]v=|\/(?:shorts|live|embed)\/)([\w-]{11})/.exec(text || "");
+  if (!m) {
+    $("status").textContent = "Tautan YouTube tidak ditemukan.";
+    return;
+  }
+  if (!$("gm").value.trim()) {
+    $("settings").open = true;
+    $("status").textContent = "Isi Gemini API key dulu, lalu bagikan lagi videonya.";
+    return;
+  }
+  const mine = ++turn;
+  const id = m[1];
+  clearResults();
+  $("status").textContent = "Mengambil info video...";
+  const info = (await videoInfo([id]))[id];
+  if (mine !== turn) return;
+  $("status").textContent = "";
+  addCard(id, info?.snippet || {
+    title: "Video dari YouTube",
+    channelTitle: "YouTube",
+    thumbnails: { medium: { url: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" } }
+  }, info, 0);
+  $("results").querySelector("button").click();
+  $("results").scrollIntoView();
+}
+
+function addCard(id, s, info, order){
+  const seconds = info?.seconds || 0;
+  const url = "https://www.youtube.com/watch?v=" + id;
+  const title = decode(s.title);
   const card = el("article", "", "card");
+  card.dataset.order = order;
+  card.dataset.views = Number(info?.views) || 0;
+  card.dataset.date = Date.parse(s.publishedAt) || 0;
   const img = el("img");
   img.src = s.thumbnails?.medium?.url || "";
   img.alt = "";
+  const details = [dateText(s.publishedAt), viewText(info?.views),
+    seconds ? clock(seconds) : ""].filter(Boolean).join(" · ");
   const btn = el("button", "Ringkas");
   const link = el("a", "Tonton", "watch");
   link.href = url;
@@ -257,14 +353,13 @@ function addCard(item, seconds){
     running = new AbortController();
     btn.textContent = "Batal";
     btn.className = "cancel";
-    await summarize(url, seconds, out, running.signal);
+    await summarize({ url, seconds, title }, out, running.signal);
     running = null;
     btn.textContent = "Ringkas ulang";
     btn.className = "";
   };
-  card.append(img, el("h2", decode(s.title)),
-    el("p", decode(s.channelTitle) + (seconds ? " · " + clock(seconds) : ""), "channel"),
-    btn, link, out);
+  card.append(img, el("h2", title), el("p", decode(s.channelTitle), "channel"),
+    el("p", details, "info"), btn, link, out);
   $("results").append(card);
 }
 
@@ -282,7 +377,7 @@ Aturan:
 - Jika sesuatu adalah pendapat pembicara, tulis sebagai pendapat.
 - Jangan memakai Markdown dan jangan menambah informasi di luar video.`;
 
-async function summarize(url, seconds, out, signal){
+async function summarize(video, out, signal){
   const models = [...new Set([$("model").value.trim(),
     "gemini-3.5-flash-lite", "gemini-3.6-flash"].filter(Boolean))];
   let lastError;
@@ -298,16 +393,16 @@ async function summarize(url, seconds, out, signal){
           headers: { "Content-Type": "application/json",
             "x-goog-api-key": $("gm").value.trim() },
           body: JSON.stringify({
-            contents: [{ parts: [{ file_data: { file_uri: url } }, { text: PROMPT }] }],
+            contents: [{ parts: [{ file_data: { file_uri: video.url } }, { text: PROMPT }] }],
             generationConfig: { responseMimeType: "application/json",
               mediaResolution: "MEDIA_RESOLUTION_LOW" }
           })
         }
       );
-      addUsage({ sum: 1, sec: seconds, tokens: d.usageMetadata?.totalTokenCount || 0 });
+      addUsage({ sum: 1, sec: video.seconds, tokens: d.usageMetadata?.totalTokenCount || 0 });
       const text = (d.candidates?.[0]?.content?.parts || [])
         .filter(p => !p.thought).map(p => p.text || "").join("").trim();
-      showSummary(text, url, seconds, out, model);
+      showSummary(text, video, out, model);
       return;
     } catch (err) {
       if (err.name === "AbortError") {
@@ -327,35 +422,58 @@ function box(title, text){
   return b;
 }
 
-function showSummary(text, url, seconds, out, model){
+function shareButton(video, body){
+  const btn = el("button", "Bagikan ringkasan", "share");
+  btn.type = "button";
+  btn.onclick = () => {
+    const message = video.title + "\n" + video.url + "\n\n" + body
+      + "\n\nDiringkas dengan AI, bisa keliru.";
+    location.href = "ringkas://share?t=" + encodeURIComponent(message);
+  };
+  return btn;
+}
+
+function showSummary(text, video, out, model){
   let data;
   try {
     data = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
   } catch {}
   if (!data || !data.inti) {
     out.replaceChildren(el("p", text || "Ringkasan tidak tersedia untuk video ini.", "raw"));
+    if (text) out.append(shareButton(video, text));
     return;
   }
+  let body = "INTI\n" + data.inti;
   out.replaceChildren(box("Inti", data.inti));
   const points = Array.isArray(data.poin) ? data.poin : [];
-  if (points.length) out.append(el("h3", "Poin penting"));
+  if (points.length) {
+    out.append(el("h3", "Poin penting"));
+    body += "\n\nPOIN PENTING";
+  }
   points.forEach(p => {
     const item = el("div", "", "point");
     const time = String(p.waktu || "");
+    let shown = "";
     if (/^\d{1,3}(:\d{2}){1,2}$/.test(time)) {
       const t = time.split(":").reduce((a, b) => a * 60 + Number(b), 0);
-      if (!seconds || t <= seconds) {
+      if (!video.seconds || t <= video.seconds) {
         const a = el("a", time, "time");
-        a.href = url + "&t=" + t + "s";
+        a.href = video.url + "&t=" + t + "s";
         a.target = "_blank";
         item.append(a);
+        shown = time + " - ";
       }
     }
     item.append(el("strong", String(p.judul || "")), el("p", String(p.isi || "")));
     out.append(item);
+    body += "\n• " + shown + (p.judul || "") + ": " + (p.isi || "");
   });
-  if (data.kesimpulan) out.append(box("Kesimpulan", data.kesimpulan));
-  out.append(el("p", "Dibuat AI (" + model + "). Bisa keliru, cek videonya untuk hal penting.", "note"));
+  if (data.kesimpulan) {
+    out.append(box("Kesimpulan", data.kesimpulan));
+    body += "\n\nKESIMPULAN\n" + data.kesimpulan;
+  }
+  out.append(shareButton(video, body),
+    el("p", "Dibuat AI (" + model + "). Bisa keliru, cek videonya untuk hal penting.", "note"));
 }
 </script>
 </body>
