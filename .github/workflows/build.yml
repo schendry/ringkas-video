@@ -20,21 +20,15 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Siapkan tanda tangan tetap
+      - name: Periksa tanda tangan tetap
         run: |
           if [ "${#KS_PASS}" -lt 20 ]; then
             echo "::error::Secret KEYSTORE_PASSWORD belum ada atau kurang dari 20 karakter"
             exit 1
           fi
           if [ ! -f release.p12 ]; then
-            keytool -genkeypair -storetype PKCS12 -keystore release.p12 -alias app \
-              -storepass:env KS_PASS -keyalg RSA -keysize 3072 -validity 10000 \
-              -dname "CN=Ringkas Video"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add release.p12
-            git commit -m "Tambah kunci tanda tangan"
-            git push
+            echo "::error::File release.p12 tidak ditemukan"
+            exit 1
           fi
       - name: Siapkan proyek
         run: |
@@ -53,10 +47,16 @@ jobs:
               <activity
                   android:name=".MainActivity"
                   android:exported="true"
+                  android:launchMode="singleTask"
                   android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+                <intent-filter>
+                  <action android:name="android.intent.action.SEND"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <data android:mimeType="text/plain"/>
                 </intent-filter>
               </activity>
             </application>
@@ -82,12 +82,17 @@ jobs:
           import android.webkit.WebViewClient;
           import java.io.InputStream;
           import java.util.Scanner;
+          import org.json.JSONObject;
 
           public class MainActivity extends Activity {
+            private WebView web;
+            private boolean ready;
+            private String shared;
+
             @Override
             protected void onCreate(Bundle state) {
               super.onCreate(state);
-              WebView web = new WebView(this);
+              web = new WebView(this);
               web.getSettings().setJavaScriptEnabled(true);
               web.getSettings().setDomStorageEnabled(true);
               web.setWebViewClient(new WebViewClient() {
@@ -98,8 +103,15 @@ jobs:
                   } catch (Exception ignored) { }
                   return true;
                 }
+
+                @Override
+                public void onPageFinished(WebView v, String url) {
+                  ready = true;
+                  sendShared();
+                }
               });
               setContentView(web);
+              if (state == null) readShare(getIntent());
               try (InputStream in = getAssets().open("index.html");
                    Scanner s = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
                 web.loadDataWithBaseURL("https://ringkas.invalid/", s.next(),
@@ -107,6 +119,27 @@ jobs:
               } catch (Exception e) {
                 throw new RuntimeException(e);
               }
+            }
+
+            @Override
+            protected void onNewIntent(Intent intent) {
+              super.onNewIntent(intent);
+              setIntent(intent);
+              readShare(intent);
+              sendShared();
+            }
+
+            private void readShare(Intent i) {
+              if (i == null || !Intent.ACTION_SEND.equals(i.getAction())) return;
+              if ((i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+              shared = i.getStringExtra(Intent.EXTRA_TEXT);
+            }
+
+            private void sendShared() {
+              if (!ready || shared == null) return;
+              String text = shared;
+              shared = null;
+              web.evaluateJavascript("receiveShare(" + JSONObject.quote(text) + ")", null);
             }
           }
           EOF
