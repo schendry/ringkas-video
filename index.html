@@ -74,6 +74,7 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
 </details>
 <details id="settings">
   <summary>Pengaturan</summary>
+    <p><button class="light" type="button" onclick="document.getElementById('help').showModal()">Cara mendapatkan API key</button></p>
   <label>YouTube API key<input id="yt" type="password" autocomplete="off"></label>
   <label>Gemini API key<input id="gm" type="password" autocomplete="off"></label>
   <label>Model<input id="model" autocapitalize="off"></label>
@@ -100,7 +101,40 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
   <div id="histList"></div>
   <button id="clear" type="button">Hapus semua</button>
 </dialog>
+<dialog id="help">
+  <div class="top">
+    <h1>Cara mendapatkan API key</h1>
+    <button class="light" type="button" onclick="document.getElementById('help').close()">Tutup</button>
+  </div>
+  <p>Anda perlu akun Google dan dua key: Gemini untuk meringkas, YouTube untuk mencari video.</p>
 
+  <h2>1. Gemini API key</h2>
+  <ol>
+    <li>Buka <a href="https://aistudio.google.com/apikey" target="_blank">Google AI Studio</a>, lalu masuk dengan akun Google.</li>
+    <li>Setujui ketentuannya jika diminta.</li>
+    <li>Ketuk <b>Create API key</b>. Pilih atau buat project jika diminta.</li>
+    <li>Salin key, lalu tempel di Pengaturan pada kolom Gemini API key.</li>
+  </ol>
+
+  <h2>2. YouTube API key</h2>
+  <ol>
+    <li>Buka <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank">YouTube Data API v3</a> di Google Cloud Console.</li>
+    <li>Pilih project, atau buat project baru.</li>
+    <li>Ketuk <b>Enable</b>.</li>
+    <li>Buka <a href="https://console.cloud.google.com/apis/credentials" target="_blank">halaman Credentials</a>, lalu pilih <b>Create credentials &gt; API key</b>.</li>
+    <li>Pada <b>API restrictions</b>, pilih hanya <b>YouTube Data API v3</b>.</li>
+    <li>Salin key, lalu tempel di Pengaturan pada kolom YouTube API key.</li>
+  </ol>
+  <p>Terakhir, ketuk <b>Simpan</b> di Pengaturan.</p>
+
+  <h2>Kalau bermasalah</h2>
+  <ul>
+    <li>Halaman sulit dipakai di ponsel: aktifkan Situs desktop di browser.</li>
+    <li>YouTube menolak key: pastikan API sudah di-Enable, lalu tunggu beberapa menit.</li>
+    <li>Kuota habis: tunggu reset harian.</li>
+  </ul>
+  <p class="note">Jangan bagikan key kepada siapa pun. Jika penagihan aktif di akun Google Anda, pemakaian bisa dikenai biaya. Tampilan situs Google dapat berubah.</p>
+</dialog>
 <script>
 const $ = id => document.getElementById(id);
 const store = {
