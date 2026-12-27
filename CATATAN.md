@@ -25,7 +25,6 @@ dengan Gemini.
 - Bar kuota hanya perkiraan dari aplikasi ini.
 
 ## Ide berikutnya
-- Tombol update di dalam aplikasi
 - Google Play internal testing (perlu PC)
   
 # Rangkuman Proyek Ringkas Video
@@ -44,6 +43,9 @@ Alur: ubah index.html > commit ke main > Actions hijau > Update di Obtainium
 - Coba ulang otomatis saat server Gemini sibuk
 - Saran pencarian saat mengetik
 - Halaman Riwayat (30 pencarian, 200 ringkasan)
+- Format ringkasan sesuai jenis video (trading, review, tutorial, lainnya)
+- Ikon baru: tombol putar + baris teks
+- Tombol Cek update. Selama repo privat, hanya bisa membuka halaman rilis.
 - Panduan API key di Pengaturan
 - Arah beli/jual/netral/dua arah, 5 video sekali analisis
 - Menu arah hanya muncul untuk topik pasar (perubahan kecil terakhir)
@@ -53,14 +55,6 @@ Alur: ubah index.html > commit ke main > Actions hijau > Update di Obtainium
 ## Belum dikerjakan
 1. PENTING: jika repo publik, pindahkan release.p12 ke GitHub Secrets.
    Simpan cadangan file dan kata sandinya dulu. Perlu isi build.yml.
-2. Ikon baru. Saran: A (hijau, tombol putar + baris teks).
-   Perlu isi build.yml.
-3. Format ringkasan sesuai jenis video:
-   - Trading: arah, skenario, target
-   - Review: kelebihan, kekurangan, layak atau tidak
-   - Tutorial: bahan/alat, langkah-langkah
-   - Lainnya: inti dan poin penting
-4. Tombol update di dalam aplikasi
 
 ## Ingat
 - Jangan bagikan API key, kata sandi, atau release.p12

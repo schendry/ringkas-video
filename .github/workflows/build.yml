@@ -32,8 +32,8 @@ jobs:
           fi
       - name: Siapkan proyek
         run: |
-          mkdir -p assets res/drawable src out/classes
-          cp index.html assets/
+          mkdir -p assets res/drawable res/mipmap-anydpi-v26 src out/classes
+          sed "s/__VERSION__/$GITHUB_RUN_NUMBER/" index.html > assets/index.html
           cat > AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
@@ -41,7 +41,7 @@ jobs:
             <uses-permission android:name="android.permission.INTERNET"/>
             <application
                 android:label="Ringkas Video"
-                android:icon="@drawable/icon"
+                android:icon="@mipmap/icon"
                 android:allowBackup="false"
                 android:theme="@android:style/Theme.Material.Light.NoActionBar">
               <activity
@@ -62,14 +62,24 @@ jobs:
             </application>
           </manifest>
           EOF
-          cat > res/drawable/icon.xml <<'EOF'
+          cat > res/drawable/icon_bg.xml <<'EOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android">
+            <solid android:color="#0B6B50"/>
+          </shape>
+          EOF
+          cat > res/drawable/icon_fg.xml <<'EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="48dp" android:height="48dp"
-              android:viewportWidth="48" android:viewportHeight="48">
-            <path android:fillColor="#0B6B50" android:pathData="M0,0h48v48h-48z"/>
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
             <path android:fillColor="#FFFFFF"
-                android:pathData="M12,14h24v4h-24z M12,22h24v4h-24z M12,30h14v4h-14z"/>
+                android:pathData="M43,29 L69,43.5 L43,58 Z M36,64h36v5h-36z M42,74h24v5h-24z"/>
           </vector>
+          EOF
+          cat > res/mipmap-anydpi-v26/icon.xml <<'EOF'
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/icon_bg"/>
+            <foreground android:drawable="@drawable/icon_fg"/>
+          </adaptive-icon>
           EOF
           cat > src/MainActivity.java <<'EOF'
           package id.ringkas.video;

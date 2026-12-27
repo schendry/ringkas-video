@@ -56,6 +56,10 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
 .box{background:#e8f2ee;border-radius:10px;padding:12px}
 .summary .box h3{margin:0 0 4px}
 .box p{margin:0}
+.box + .box{margin-top:10px}
+.kind{display:inline-block;margin:0 0 10px;padding:2px 10px;border-radius:8px;background:#dfe9e5;color:#0b6b50;font-size:13px;font-weight:600}
+.summary ul{margin:0;padding-left:22px}
+.summary li{margin:6px 0}
 .point{border-top:1px solid #dfe6e3;padding:12px 0}
 .point p{margin:4px 0 0}
 .time{display:inline-block;background:#0b6b50;color:#fff;text-decoration:none;font-size:14px;padding:4px 10px;border-radius:8px;margin-right:8px}
@@ -85,6 +89,12 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
   <label>Model<input id="model" autocapitalize="off"></label>
   <label>Batas ringkasan per hari (opsional)<input id="limit" type="number" min="1" inputmode="numeric"></label>
   <button id="save" type="button">Simpan</button>
+</details>
+<details id="about">
+  <summary>Update aplikasi</summary>
+  <p id="version" class="note"></p>
+  <p><button id="update" class="light" type="button">Cek update</button></p>
+  <p id="updateInfo" role="status"></p>
 </details>
 <p id="status" role="status"></p>
 <select id="sort" aria-label="Urutkan hasil" hidden>
@@ -162,6 +172,43 @@ $("save").onclick = () => {
 $("openHelp").onclick = () => $("help").showModal();
 $("closeHelp").onclick = () => $("help").close();
 
+/* Update: nomor versi diisi oleh build.yml */
+const BUILD = Number("__VERSION__") || 0;
+const REPO = "schendry/ringkas-video";
+$("version").textContent = BUILD ? "Versi terpasang: v" + BUILD : "Versi terpasang tidak diketahui.";
+$("update").onclick = async () => {
+  const info = $("updateInfo");
+  const open = (text, url) => {
+    const a = el("a", text);
+    a.href = url;
+    a.target = "_blank";
+    return a;
+  };
+  $("update").disabled = true;
+  info.textContent = "Memeriksa...";
+  try {
+    const d = await getJson("https://api.github.com/repos/" + REPO + "/releases/latest",
+      { cache: "no-store" });
+    const latest = Number(/^v(\d+)$/.exec(d.tag_name || "")?.[1]);
+    if (!latest) throw new Error("Versi rilis tidak dikenali.");
+    if (BUILD && latest <= BUILD) {
+      info.textContent = "Aplikasi sudah versi terbaru.";
+      return;
+    }
+    const apk = (d.assets || []).find(x => x.name === "RingkasVideo.apk");
+    info.replaceChildren("Tersedia v" + latest + ". ",
+      open("Unduh update", apk?.browser_download_url
+        || "https://github.com/" + REPO + "/releases/latest"));
+  } catch (err) {
+    info.replaceChildren(err.status === 404
+      ? "Rilis tidak bisa dibaca karena repo privat. Pakai Obtainium, atau masuk ke GitHub lalu "
+      : "Gagal memeriksa update. Coba lagi, atau ",
+      open("buka halaman rilis", "https://github.com/" + REPO + "/releases/latest"), ".");
+  } finally {
+    $("update").disabled = false;
+  }
+};
+
 function el(tag, text, cls){
   const e = document.createElement(tag);
   if (text) e.textContent = text;
@@ -194,7 +241,7 @@ function readList(key){
 function readHistory(){ return readList("history").filter(x => typeof x === "string"); }
 function saveHistory(list){ return store.set("history", JSON.stringify(list.slice(0, 30))); }
 function readSaved(){ return readList("saved").filter(x => x && x.id && x.text); }
-function writeSaved(list){ return store.set("saved", JSON.stringify(list.slice(0, 50))); }
+function writeSaved(list){ return store.set("saved", JSON.stringify(list.slice(0, 200))); }
 function findSaved(id){ return readSaved().find(x => x.id === id); }
 function saveSummary(video, text, model){
   return writeSaved([{ id: video.id, title: video.title, channel: video.channel,
@@ -595,15 +642,31 @@ function addCard(id, s, info, order){
 }
 
 const PROMPT = `Ringkas video ini dalam bahasa Indonesia yang sederhana dan mudah dibaca.
+Tentukan dulu jenis video:
+- trading: analisis atau prediksi harga saham, kripto, forex, emas, atau pasar lain.
+- review: ulasan atau perbandingan produk, tempat, atau layanan.
+- tutorial: cara membuat atau melakukan sesuatu, termasuk resep.
+- lainnya: selain itu, atau jika ragu.
 Balas hanya dengan JSON berbentuk:
-{"inti":"...","poin":[{"waktu":"MM:SS","judul":"...","isi":"..."}],"kesimpulan":"..."}
+{"jenis":"trading|review|tutorial|lainnya","inti":"...","poin":[{"waktu":"MM:SS","judul":"...","isi":"..."}],"kesimpulan":"..."}
+Tambahkan kolom sesuai jenis:
+- trading: "arah":"beli|jual|netral|dua arah", "skenario":["..."], "target":["..."]
+- review: "kelebihan":["..."], "kekurangan":["..."], "layak":"..."
+- tutorial: "bahan":["..."]
 Aturan:
 - inti: paling banyak 2 kalimat pendek.
 - poin: 4 sampai 7 poin, urut waktu, tersebar dari awal sampai akhir video.
+- Khusus tutorial, poin berisi langkah-langkah berurutan, paling banyak 12.
 - judul: paling banyak 6 kata.
 - isi: 1 atau 2 kalimat pendek, sebutkan angka atau contoh penting bila ada.
 - waktu: MM:SS, atau H:MM:SS bila lebih dari 1 jam.
 - kesimpulan: paling banyak 2 kalimat.
+- arah: pendapat pembicara. Pakai netral jika tidak ada arah jelas, dua arah jika keduanya dibahas.
+- skenario: syarat dan akibatnya menurut pembicara, misalnya jika harga menembus suatu level.
+- target: aset, level harga, dan batas rugi persis seperti disebut di video.
+- layak: layak atau tidak menurut pembicara, dan untuk siapa.
+- bahan: bahan atau alat, dengan takaran bila disebut.
+- Setiap daftar paling banyak 6 butir pendek, kecuali bahan. Pakai [] atau "" jika tidak disebut di video.
 - Jelaskan istilah teknis secara singkat.
 - Jika sesuatu adalah pendapat pembicara, tulis sebagai pendapat.
 - Jangan memakai Markdown dan jangan menambah informasi di luar video.`;
@@ -697,6 +760,29 @@ function shareButton(video, body){
   return btn;
 }
 
+/* Bagian tambahan menurut jenis video. Ringkasan lama tanpa jenis tetap tampil biasa. */
+const KINDS = {
+  trading: { name: "Trading", parts: [["arah", "Arah"], ["skenario", "Skenario"], ["target", "Target"]],
+    note: "Arah adalah pendapat pembuat video, bukan saran investasi." },
+  review: { name: "Review", parts: [["kelebihan", "Kelebihan"], ["kekurangan", "Kekurangan"],
+    ["layak", "Layak atau tidak"]] },
+  tutorial: { name: "Tutorial", parts: [["bahan", "Bahan dan alat"]], points: "Langkah-langkah" }
+};
+function kindOf(data){
+  const key = String(data.jenis || "").trim().toLowerCase();
+  return Object.hasOwn(KINDS, key) ? KINDS[key] : null;
+}
+function cleanList(value){
+  return (Array.isArray(value) ? value : [value])
+    .filter(x => typeof x === "string" || typeof x === "number")
+    .map(x => String(x).trim()).filter(Boolean);
+}
+function listPart(title, items){
+  const ul = el("ul");
+  ul.append(...items.map(x => el("li", x)));
+  return [el("h3", title), ul];
+}
+
 /* Mengembalikan true bila ringkasan lengkap dan layak disimpan */
 function showSummary(text, video, out, model){
   let data;
@@ -708,12 +794,32 @@ function showSummary(text, video, out, model){
     if (text) out.append(shareButton(video, text));
     return false;
   }
+  const kind = kindOf(data);
   let body = "INTI\n" + data.inti;
   out.replaceChildren(box("Inti", data.inti));
+  if (kind) out.prepend(el("div", kind.name, "kind"));
+  (kind?.parts || []).forEach(([key, title]) => {
+    const items = cleanList(data[key]);
+    if (!items.length) return;
+    body += "\n\n" + title.toUpperCase() + "\n";
+    if (Array.isArray(data[key])) {
+      out.append(...listPart(title, items));
+      body += items.map(x => "• " + x).join("\n");
+    } else {
+      const text = items[0][0].toUpperCase() + items[0].slice(1);
+      out.append(box(title, text));
+      body += text;
+    }
+  });
+  if (kind?.note) {
+    out.append(el("p", kind.note, "note"));
+    body += "\n\n" + kind.note;
+  }
   const points = (Array.isArray(data.poin) ? data.poin : []).filter(Boolean);
   if (points.length) {
-    out.append(el("h3", "Poin penting"));
-    body += "\n\nPOIN PENTING";
+    const title = kind?.points || "Poin penting";
+    out.append(el("h3", title));
+    body += "\n\n" + title.toUpperCase();
   }
   points.forEach(p => {
     const item = el("div", "", "point");
