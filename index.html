@@ -86,7 +86,8 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
   <p><button id="openHelp" class="light" type="button">Cara mendapatkan API key</button></p>
   <label>YouTube API key<input id="yt" type="password" autocomplete="off"></label>
   <label>Gemini API key<input id="gm" type="password" autocomplete="off"></label>
-  <label>Model<input id="model" autocapitalize="off"></label>
+  <label>Model Gemini<select id="model"></select></label>
+  <p id="modelInfo" class="note" role="status"></p>
   <label>Batas ringkasan per hari (opsional)<input id="limit" type="number" min="1" inputmode="numeric"></label>
   <button id="save" type="button">Simpan</button>
 </details>
@@ -159,8 +160,15 @@ const store = {
   set(k,v){ try { localStorage.setItem("rv_" + k, v); return true; } catch { return false; } }
 };
 const FIELDS = ["yt","gm","model","limit"];
-FIELDS.forEach(k => { $(k).value = store.get(k); });
-if (!$("model").value) $("model").value = "gemini-3.5-flash-lite";
+const MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
+function drawModels(list, chosen){
+  const names = [...new Set([chosen, ...MODELS, ...list].filter(Boolean))].sort();
+  $("model").replaceChildren(...names.map(x =>
+    new Option(x + (x === MODELS[0] ? " (bawaan)" : ""), x)));
+  $("model").value = chosen || MODELS[0];
+}
+drawModels([], store.get("model"));
+FIELDS.filter(k => k !== "model").forEach(k => { $(k).value = store.get(k); });
 if (!$("yt").value || !$("gm").value) $("settings").open = true;
 
 $("save").onclick = () => {
@@ -171,6 +179,37 @@ $("save").onclick = () => {
 };
 $("openHelp").onclick = () => $("help").showModal();
 $("closeHelp").onclick = () => $("help").close();
+
+/* Daftar model diambil dari Google sesuai API key */
+let modelsKey = "";
+async function loadModels(){
+  const key = $("gm").value.trim();
+  if (!key) {
+    $("modelInfo").textContent = "Isi Gemini API key untuk melihat model lain.";
+    return;
+  }
+  if (key === modelsKey) return;
+  modelsKey = key;
+  $("modelInfo").textContent = "Memuat daftar model...";
+  try {
+    const d = await getJson("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000",
+      { headers: { "x-goog-api-key": key } });
+    if (key !== modelsKey) return;
+    const list = (d.models || [])
+      .filter(m => m.supportedGenerationMethods?.includes("generateContent"))
+      .map(m => String(m.name || "").replace(/^models\//, ""))
+      .filter(x => /^gemini-/.test(x)
+        && !/(image|tts|audio|live|embedding|robotics|computer-use)/.test(x));
+    drawModels(list, $("model").value);
+    $("modelInfo").textContent = "Flash-Lite biasanya paling hemat. Model Pro bisa lebih lambat, dan kuota gratisnya mungkin kecil atau tidak ada.";
+  } catch (err) {
+    if (key !== modelsKey) return;
+    modelsKey = "";
+    $("modelInfo").textContent = "Gagal memuat daftar model: " + err.message;
+  }
+}
+$("settings").addEventListener("toggle", () => { if ($("settings").open) loadModels(); });
+$("gm").addEventListener("change", loadModels);
 
 /* Update: nomor versi diisi oleh build.yml */
 const BUILD = Number("__VERSION__") || 0;
@@ -693,8 +732,7 @@ function failText(err){
 }
 
 async function summarize(video, out, signal){
-  let models = [...new Set([$("model").value.trim(),
-    "gemini-3.5-flash-lite", "gemini-3.6-flash"].filter(Boolean))];
+  let models = [...new Set([$("model").value, ...MODELS].filter(Boolean))];
   let lastError;
   try {
     for (const pause of [0, 5, 15]) {
