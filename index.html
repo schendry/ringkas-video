@@ -65,6 +65,9 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
 .time{display:inline-block;background:#0b6b50;color:#fff;text-decoration:none;font-size:14px;padding:4px 10px;border-radius:8px;margin-right:8px}
 .raw{white-space:pre-wrap}
 .share{margin-top:12px}
+.claude{display:block;margin-top:10px}
+details label.check{display:flex;align-items:center;gap:10px}
+.check input{width:20px;height:20px;flex:none}
 </style>
 </head>
 <body>
@@ -89,6 +92,11 @@ dialog{width:100%;max-width:640px;height:100%;max-height:100%;margin:0 auto;padd
   <label>Model Gemini<select id="model"></select></label>
   <p id="modelInfo" class="note" role="status"></p>
   <label>Batas ringkasan per hari (opsional)<input id="limit" type="number" min="1" inputmode="numeric"></label>
+  <label class="check"><input id="claude" type="checkbox">Tampilkan tombol Ringkas dengan Claude</label>
+  <div id="claudeBox" hidden>
+    <label>Kode rahasia helper<input id="claudeKey" type="password" autocomplete="off"></label>
+    <p class="note">Hanya untuk ponsel yang menjalankan Ringkas helper di Termux. Video harus punya subtitle.</p>
+  </div>
   <button id="save" type="button">Simpan</button>
 </details>
 <details id="about">
@@ -159,7 +167,7 @@ const store = {
   get(k){ try { return localStorage.getItem("rv_" + k) || ""; } catch { return ""; } },
   set(k,v){ try { localStorage.setItem("rv_" + k, v); return true; } catch { return false; } }
 };
-const FIELDS = ["yt","gm","model","limit"];
+const FIELDS = ["yt","gm","model","limit","claudeKey"];
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
 function drawModels(list, chosen){
   const names = [...new Set([chosen, ...MODELS, ...list].filter(Boolean))].sort();
@@ -170,11 +178,19 @@ function drawModels(list, chosen){
 drawModels([], store.get("model"));
 FIELDS.filter(k => k !== "model").forEach(k => { $(k).value = store.get(k); });
 if (!$("yt").value || !$("gm").value) $("settings").open = true;
+$("claude").checked = store.get("claude") === "1";
+$("claudeBox").hidden = !$("claude").checked;
+$("claude").onchange = () => { $("claudeBox").hidden = !$("claude").checked; };
+function claudeOn(){ return store.get("claude") === "1" && !!store.get("claudeKey"); }
 
 $("save").onclick = () => {
-  const ok = FIELDS.map(k => store.set(k, $(k).value.trim())).every(Boolean);
-  $("status").textContent = ok ? "Tersimpan di ponsel ini." : "Gagal menyimpan.";
-  if (ok) $("settings").open = false;
+  const ok = [...FIELDS.map(k => store.set(k, $(k).value.trim())),
+    store.set("claude", $("claude").checked ? "1" : "")].every(Boolean);
+  const noCode = ok && $("claude").checked && !claudeOn();
+  $("status").textContent = noCode ? "Isi kode rahasia helper untuk memakai Claude."
+    : ok ? "Tersimpan di ponsel ini." : "Gagal menyimpan.";
+  if (ok && !noCode) $("settings").open = false;
+  document.querySelectorAll("#results button.claude").forEach(b => { b.hidden = !claudeOn(); });
   drawUsage();
 };
 $("openHelp").onclick = () => $("help").showModal();
@@ -263,7 +279,8 @@ async function getJson(url, options){
   const r = await fetch(url, options);
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
-    const err = new Error(d.error?.message || "Kesalahan " + r.status);
+    const err = new Error(d.error?.message
+      || (typeof d.error === "string" && d.error) || "Kesalahan " + r.status);
     err.status = r.status;
     throw err;
   }
@@ -575,7 +592,8 @@ async function receiveShare(text){
   const id = m[1];
   const saved = findSaved(id);
   if (saved) { openSaved(saved); return; }
-  if (!$("gm").value.trim()) {
+  const useClaude = !$("gm").value.trim() && claudeOn();
+  if (!$("gm").value.trim() && !useClaude) {
     $("settings").open = true;
     $("status").textContent = "Isi Gemini API key dulu, lalu bagikan lagi videonya.";
     return;
@@ -589,7 +607,7 @@ async function receiveShare(text){
   const card = addCard(id, info?.snippet || {
     title: "Video dari YouTube", channelTitle: "YouTube" }, info, 0);
   card.open();
-  card.run();
+  card.run(useClaude);
   $("results").scrollIntoView();
 }
 
@@ -623,7 +641,10 @@ function addCard(id, s, info, order){
   link.href = url;
   link.target = "_blank";
   const out = el("div", "", "summary");
-  body.append(img, btn, link, out);
+  const claudeBtn = el("button", "Ringkas dengan Claude", "claude light");
+  claudeBtn.type = "button";
+  claudeBtn.hidden = !claudeOn();
+  body.append(img, btn, link, claudeBtn, out);
 
   function refresh(){
     const saved = findSaved(id);
@@ -658,26 +679,30 @@ function addCard(id, s, info, order){
   };
 
   let running = null;
-  btn.onclick = async () => {
+  async function start(work){
     if (running) { running.abort(); return; }
     running = new AbortController();
     btn.textContent = "Batal";
     btn.className = "cancel";
-    const ok = await summarize(video, out, running.signal);
+    claudeBtn.disabled = true;
+    const ok = await work(video, out, running.signal);
     running = null;
     btn.className = "";
+    claudeBtn.disabled = false;
     if (!ok && findSaved(id)) {
       const message = out.firstChild;
       showSaved();
       out.prepend(message);
     }
     refresh();
-  };
+  }
+  btn.onclick = () => start(summarize);
+  claudeBtn.onclick = () => start(summarizeClaude);
 
   refresh();
   card.append(head, body);
   $("results").append(card);
-  return { open: () => toggle(true), run: () => btn.click() };
+  return { open: () => toggle(true), run: useClaude => (useClaude ? claudeBtn : btn).click() };
 }
 
 const PROMPT = `Ringkas video ini dalam bahasa Indonesia yang sederhana dan mudah dibaca.
@@ -777,6 +802,31 @@ async function summarize(video, out, signal){
     throw lastError;
   } catch (err) {
     out.replaceChildren(el("p", err.name === "AbortError" ? "Dibatalkan." : failText(err)));
+    return false;
+  }
+}
+
+/* Claude lewat helper di Termux, pada ponsel yang sama */
+async function summarizeClaude(video, out, signal){
+  out.replaceChildren(el("p", "Meringkas dengan Claude... Biasanya kurang dari 1 menit."));
+  try {
+    const d = await getJson("http://127.0.0.1:8765/summarize", {
+      method: "POST",
+      signal,
+      headers: { "Content-Type": "application/json", "X-Ringkas-Key": store.get("claudeKey") },
+      body: JSON.stringify({ id: video.id })
+    });
+    if (signal.aborted) throw new DOMException("Dibatalkan", "AbortError");
+    const text = String(d.text || "");
+    const model = String(d.model || "Claude");
+    if (!showSummary(text, video, out, model)) return false;
+    if (!saveSummary(video, text, model))
+      out.append(el("p", "Ringkasan gagal disimpan di ponsel.", "note"));
+    return true;
+  } catch (err) {
+    out.replaceChildren(el("p", err.name === "AbortError" ? "Dibatalkan."
+      : err.status ? "Gagal meringkas: " + err.message
+      : "Claude belum aktif. Jalankan helper di Termux, atau ketuk Ringkas untuk memakai Gemini."));
     return false;
   }
 }
