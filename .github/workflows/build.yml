@@ -39,6 +39,8 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
               package="id.ringkas.video">
             <uses-permission android:name="android.permission.INTERNET"/>
+            <uses-permission android:name="com.termux.permission.RUN_COMMAND"/>
+            <queries><package android:name="com.termux"/></queries>
             <application
                 android:label="Ringkas Video"
                 android:icon="@mipmap/icon"
@@ -101,6 +103,7 @@ jobs:
 
           import android.app.Activity;
           import android.content.Intent;
+          import android.content.pm.PackageManager;
           import android.net.Uri;
           import android.os.Bundle;
           import android.webkit.WebResourceRequest;
@@ -111,6 +114,7 @@ jobs:
           import org.json.JSONObject;
 
           public class MainActivity extends Activity {
+            private static final String TERMUX_RUN = "com.termux.permission.RUN_COMMAND";
             private WebView web;
             private boolean ready;
             private String shared;
@@ -155,7 +159,9 @@ jobs:
 
             private void openLink(Uri uri) {
               try {
-                if ("ringkas".equals(uri.getScheme())) {
+                if ("ringkas".equals(uri.getScheme()) && "start".equals(uri.getHost())) {
+                  startHelper();
+                } else if ("ringkas".equals(uri.getScheme())) {
                   Intent send = new Intent(Intent.ACTION_SEND);
                   send.setType("text/plain");
                   send.putExtra(Intent.EXTRA_TEXT, uri.getQueryParameter("t"));
@@ -164,6 +170,37 @@ jobs:
                   startActivity(new Intent(Intent.ACTION_VIEW, uri));
                 }
               } catch (Exception ignored) { }
+            }
+
+            /* Menjalankan helper Claude di Termux. Perintahnya tetap, tidak diambil dari halaman. */
+            private void startHelper() {
+              if (checkSelfPermission(TERMUX_RUN) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] { TERMUX_RUN }, 1);
+                return;
+              }
+              try {
+                Intent run = new Intent("com.termux.RUN_COMMAND");
+                run.setClassName("com.termux", "com.termux.app.RunCommandService");
+                run.putExtra("com.termux.RUN_COMMAND_PATH",
+                    "/data/data/com.termux/files/home/.ringkas-helper.sh");
+                run.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] { "run" });
+                run.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+                helperResult(startForegroundService(run) == null ? "gagal" : "ok");
+              } catch (Exception e) {
+                helperResult("gagal");
+              }
+            }
+
+            @Override
+            public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+              super.onRequestPermissionsResult(code, names, results);
+              if (code != 1) return;
+              if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) startHelper();
+              else helperResult("izin");
+            }
+
+            private void helperResult(String result) {
+              web.evaluateJavascript("helperResult(" + JSONObject.quote(result) + ")", null);
             }
 
             private void readShare(Intent i) {

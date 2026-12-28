@@ -90,11 +90,18 @@ details label.check{display:flex;align-items:center;gap:10px}
   <label>YouTube API key<input id="yt" type="password" autocomplete="off"></label>
   <label>Gemini API key<input id="gm" type="password" autocomplete="off"></label>
   <label>Model Gemini<select id="model"></select></label>
+  <label class="check"><input id="allModels" type="checkbox">Tampilkan semua model Gemini</label>
   <p id="modelInfo" class="note" role="status"></p>
   <label>Batas ringkasan per hari (opsional)<input id="limit" type="number" min="1" inputmode="numeric"></label>
   <label class="check"><input id="claude" type="checkbox">Tampilkan tombol Ringkas dengan Claude</label>
   <div id="claudeBox" hidden>
     <label>Kode rahasia helper<input id="claudeKey" type="password" autocomplete="off"></label>
+    <label>Model Claude<select id="claudeModel">
+      <option value="sonnet">Sonnet: cukup untuk sehari-hari (bawaan)</option>
+      <option value="opus">Opus: lebih teliti, lebih boros</option>
+    </select></label>
+    <label class="check"><input id="claudeAuto" type="checkbox">Nyalakan helper otomatis</label>
+    <p class="note">Android akan meminta izin menjalankan perintah di Termux.</p>
     <p class="note">Hanya untuk ponsel yang menjalankan Ringkas helper di Termux. Video harus punya subtitle.</p>
   </div>
   <button id="save" type="button">Simpan</button>
@@ -169,22 +176,38 @@ const store = {
 };
 const FIELDS = ["yt","gm","model","limit","claudeKey"];
 const MODELS = ["gemini-3.5-flash-lite", "gemini-3.6-flash"];
-function drawModels(list, chosen){
-  const names = [...new Set([chosen, ...MODELS, ...list].filter(Boolean))].sort();
+let allModels = [];
+/* Pro terbaru: angka versi tertinggi, versi stabil didahulukan */
+function newestPro(list){
+  return list.map(x => /^gemini-(\d+(?:\.\d+)?)-pro(-preview(?:-[\d-]+)?)?$/.exec(x)).filter(Boolean)
+    .sort((a, b) => b[1] - a[1] || (a[2] ? 1 : 0) - (b[2] ? 1 : 0))[0]?.[0];
+}
+function drawModels(chosen){
+  const pro = newestPro(allModels);
+  const about = { [MODELS[0]]: "Flash-Lite: paling hemat (bawaan)", [MODELS[1]]: "Flash: lebih teliti",
+    ...(pro && { [pro]: "Pro: kuota gratis mungkin kecil" }) };
+  const all = $("allModels").checked;
+  const names = [...new Set([...Object.keys(about), chosen, ...(all ? [...allModels].sort() : [])]
+    .filter(Boolean))];
   $("model").replaceChildren(...names.map(x =>
-    new Option(x + (x === MODELS[0] ? " (bawaan)" : ""), x)));
+    new Option(all ? x + (x === MODELS[0] ? " (bawaan)" : "") : about[x] || x, x)));
   $("model").value = chosen || MODELS[0];
 }
-drawModels([], store.get("model"));
+drawModels(store.get("model"));
+$("allModels").onchange = () => drawModels($("model").value);
 FIELDS.filter(k => k !== "model").forEach(k => { $(k).value = store.get(k); });
 if (!$("yt").value || !$("gm").value) $("settings").open = true;
 $("claude").checked = store.get("claude") === "1";
+$("claudeAuto").checked = store.get("claudeAuto") === "1";
+$("claudeModel").value = store.get("claudeModel") === "opus" ? "opus" : "sonnet";
 $("claudeBox").hidden = !$("claude").checked;
 $("claude").onchange = () => { $("claudeBox").hidden = !$("claude").checked; };
 function claudeOn(){ return store.get("claude") === "1" && !!store.get("claudeKey"); }
 
 $("save").onclick = () => {
   const ok = [...FIELDS.map(k => store.set(k, $(k).value.trim())),
+    store.set("claudeModel", $("claudeModel").value),
+    store.set("claudeAuto", $("claudeAuto").checked ? "1" : ""),
     store.set("claude", $("claude").checked ? "1" : "")].every(Boolean);
   const noCode = ok && $("claude").checked && !claudeOn();
   $("status").textContent = noCode ? "Isi kode rahasia helper untuk memakai Claude."
@@ -192,6 +215,12 @@ $("save").onclick = () => {
   if (ok && !noCode) $("settings").open = false;
   document.querySelectorAll("#results button.claude").forEach(b => { b.hidden = !claudeOn(); });
   drawUsage();
+  if (ok && claudeOn() && $("claudeAuto").checked) {
+    $("status").textContent = "Tersimpan. Menyalakan helper Claude...";
+    wakeHelper(new AbortController().signal).then(
+      () => { $("status").textContent = "Tersimpan. Helper Claude aktif."; },
+      err => { $("status").textContent = "Tersimpan. " + err.message; });
+  }
 };
 $("openHelp").onclick = () => $("help").showModal();
 $("closeHelp").onclick = () => $("help").close();
@@ -216,8 +245,9 @@ async function loadModels(){
       .map(m => String(m.name || "").replace(/^models\//, ""))
       .filter(x => /^gemini-/.test(x)
         && !/(image|tts|audio|live|embedding|robotics|computer-use)/.test(x));
-    drawModels(list, $("model").value);
-    $("modelInfo").textContent = "Flash-Lite biasanya paling hemat. Model Pro bisa lebih lambat, dan kuota gratisnya mungkin kecil atau tidak ada.";
+    allModels = list;
+    drawModels($("model").value);
+    $("modelInfo").textContent = "Flash-Lite sudah cukup untuk kebanyakan video.";
   } catch (err) {
     if (key !== modelsKey) return;
     modelsKey = "";
@@ -807,24 +837,63 @@ async function summarize(video, out, signal){
 }
 
 /* Claude lewat helper di Termux, pada ponsel yang sama */
-async function summarizeClaude(video, out, signal){
-  out.replaceChildren(el("p", "Meringkas dengan Claude... Biasanya kurang dari 1 menit."));
+const HELPER = "http://127.0.0.1:8765";
+async function helperUp(signal){
   try {
-    const d = await getJson("http://127.0.0.1:8765/summarize", {
+    await getJson(HELPER + "/health", { signal, headers: { "X-Ringkas-Key": store.get("claudeKey") } });
+    return true;
+  } catch (err) {
+    if (err.name === "AbortError") throw err;
+    return !!err.status;
+  }
+}
+/* MainActivity.java membalas lewat helperResult: "ok", "izin" atau "gagal" */
+let helperReply = "";
+function helperResult(code){ helperReply = code; }
+async function wakeHelper(signal){
+  if (await helperUp(signal)) return;
+  helperReply = "";
+  location.href = "ringkas://start";
+  for (let sec = 0, waited = 0; waited < 25 && sec < 90; sec++) {
+    await wait(1000, signal);
+    if (helperReply === "izin")
+      throw new Error("Izin Termux belum diberikan. Buka Setelan Android > Aplikasi > Ringkas Video > Izin.");
+    if (helperReply === "gagal") throw new Error("Termux tidak bisa dijalankan. Buka Termux secara manual.");
+    if (!helperReply) continue;
+    waited++;
+    if (await helperUp(signal)) return;
+  }
+  throw new Error("Helper Claude belum menyala. Buka Termux, lalu coba lagi.");
+}
+async function summarizeClaude(video, out, signal){
+  const model = store.get("claudeModel") === "opus" ? "opus" : "sonnet";
+  const say = text => out.replaceChildren(el("p", text));
+  try {
+    if (store.get("claudeAuto") === "1" && !await helperUp(signal)) {
+      say("Menyalakan helper Claude...");
+      try { await wakeHelper(signal); }
+      catch (err) {
+        if (err.name !== "AbortError") err.status = "helper";
+        throw err;
+      }
+    }
+    say("Meringkas dengan Claude " + (model === "opus" ? "Opus" : "Sonnet") + "... Biasanya sekitar 1 menit.");
+    const d = await getJson(HELPER + "/summarize", {
       method: "POST",
       signal,
       headers: { "Content-Type": "application/json", "X-Ringkas-Key": store.get("claudeKey") },
-      body: JSON.stringify({ id: video.id })
+      body: JSON.stringify({ id: video.id, model })
     });
     if (signal.aborted) throw new DOMException("Dibatalkan", "AbortError");
     const text = String(d.text || "");
-    const model = String(d.model || "Claude");
-    if (!showSummary(text, video, out, model)) return false;
-    if (!saveSummary(video, text, model))
+    const name = String(d.model || "Claude");
+    if (!showSummary(text, video, out, name)) return false;
+    if (!saveSummary(video, text, name))
       out.append(el("p", "Ringkasan gagal disimpan di ponsel.", "note"));
     return true;
   } catch (err) {
     out.replaceChildren(el("p", err.name === "AbortError" ? "Dibatalkan."
+      : err.status === "helper" ? err.message
       : err.status ? "Gagal meringkas: " + err.message
       : "Claude belum aktif. Jalankan helper di Termux, atau ketuk Ringkas untuk memakai Gemini."));
     return false;
